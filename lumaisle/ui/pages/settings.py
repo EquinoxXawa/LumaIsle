@@ -357,6 +357,14 @@ class SettingsPage(Page):
         self._filter_rows.append((svc, "后台服务状态 服务"))
         self.v_version = Label(f"当前版本 v{APP_VERSION}", 10.5, level=2, num=True)
         self.update_status = Label("尚未检查更新", 10.5, level=2, wrap=True)
+        self.update_prog = QtWidgets.QProgressBar()
+        self.update_prog.setFixedHeight(4)
+        self.update_prog.setTextVisible(False)
+        self.update_prog.setRange(0, 100)
+        self.update_prog.hide()
+        self.update_prog.setStyleSheet(
+            "QProgressBar{background:rgba(255,255,255,28);border:none;border-radius:2px}"
+            f"QProgressBar::chunk{{background:{theme.qss_color(theme.accent)};border-radius:2px}}")
         self.b_update_check = self._btn("检查更新", self._check_update)
         self.b_update_download = self._btn("下载更新", self._download_update)
         self.b_update_install = self._btn("运行安装包", self._install_update)
@@ -367,6 +375,7 @@ class SettingsPage(Page):
         upd.setLayout(vbox(
             hbox(Label("版本与更新", 11.5, W.DemiBold), self.v_version, None, self.b_update_check, spacing=8),
             self.update_status,
+            self.update_prog,
             hbox(self.b_update_download, self.b_update_install, self.b_update_skip, None, spacing=8),
             Label("自动检查仅联网读取版本信息，不会自动下载或安装；安装前由你在安装向导中确认。", 10, level=3, wrap=True),
             spacing=6, margins=(12, 8, 10, 8)))
@@ -564,10 +573,13 @@ class SettingsPage(Page):
         self.b_update_check.setEnabled(False)
         self.b_update_check.set_text("检查中…")
         self.update_status.setText("正在检查 GitHub Releases…")
+        self.update_prog.setRange(0, 0)
+        self.update_prog.show()
 
     def _on_update_available(self, info):
         self.b_update_check.setEnabled(True)
         self.b_update_check.set_text("检查更新")
+        self.update_prog.hide()
         self._update_info = dict(info or {})
         v = str(info.get("version") or "")
         skipped = str(cfg.get("update.skipped_version", "") or "")
@@ -586,6 +598,7 @@ class SettingsPage(Page):
     def _on_update_uptodate(self, version):
         self.b_update_check.setEnabled(True)
         self.b_update_check.set_text("检查更新")
+        self.update_prog.hide()
         self.update_status.setText(f"当前已是最新版本 v{version}")
         self.b_update_download.hide()
         self.b_update_skip.hide()
@@ -594,18 +607,23 @@ class SettingsPage(Page):
     def _on_update_failed(self, err):
         self.b_update_check.setEnabled(True)
         self.b_update_check.set_text("检查更新")
+        self.update_prog.hide()
         self.update_status.setText(f"更新操作失败：{err}")
         upd = getattr(self.ctx, "update", None)
         if upd is not None and getattr(upd, "downloaded_path", ""):
             self.b_update_install.setVisible(True)
 
     def _on_download_progress(self, received, total):
+        self.update_prog.setRange(0, 100)
+        self.update_prog.setValue(int(received * 100 / total) if total and total > 0 else 0)
+        self.update_prog.show()
         if total and total > 0:
             self.update_status.setText(f"正在下载更新… {int(received * 100 / total)}%（{received // 1024} KB / {total // 1024} KB）")
         else:
             self.update_status.setText(f"正在下载更新… {received // 1024} KB")
 
     def _on_update_downloaded(self, path):
+        self.update_prog.hide()
         name = Path(str(path)).name
         self.update_status.setText(f"更新包已下载：{name}。点击“运行安装包”，在安装向导中确认更新。")
         self.b_update_download.hide()

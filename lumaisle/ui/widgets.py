@@ -332,7 +332,11 @@ class Slider(QtWidgets.QWidget, Themed):
             fr = QtCore.QRectF(r.x(), r.y(), fw, r.height())
             fp = QtGui.QPainterPath()
             fp.addRoundedRect(fr, rad, rad)
-            p.fillPath(fp, theme.fill())
+            base = theme.fill()
+            g = QtGui.QLinearGradient(0, r.top(), 0, r.bottom())
+            g.setColorAt(0, base.lighter(118))
+            g.setColorAt(1, base)
+            p.fillPath(fp, QtGui.QBrush(g))
         # 图标：在填充上用深色，在轨道上用主题色
         p.setFont(icon_font(14))
         p.setPen(QtGui.QColor(30, 30, 34) if v * r.width() > r.height() * 0.8 else theme.text(0.85))
@@ -529,7 +533,23 @@ class Card(QtWidgets.QFrame, Themed):
         p = painter(self)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.card(self.alpha))
-        p.drawRoundedRect(QtCore.QRectF(self.rect()), self.radius, self.radius)
+        r = QtCore.QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        p.drawPath(path)
+        # 玻璃质感：顶部高光 + 柔和内描边
+        p.save()
+        p.setClipPath(path)
+        g = QtGui.QLinearGradient(r.topLeft(), QtCore.QPointF(r.left(), r.top() + min(46.0, r.height())))
+        g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int(16 * self.alpha)))
+        g.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+        p.fillRect(r, QtGui.QBrush(g))
+        p.restore()
+        rim = QtGui.QColor(theme.rim_top())
+        rim.setAlphaF(clamp(rim.alphaF() * 0.45 * self.alpha, 0.0, 1.0))
+        p.setBrush(Qt.PenStyle.NoBrush)
+        p.setPen(QtGui.QPen(rim, 1.0))
+        p.drawPath(path)
 
 
 class ScrollArea(QtWidgets.QScrollArea):

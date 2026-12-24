@@ -244,7 +244,16 @@ class NavBar(QtWidgets.QWidget):
         # 当前项底块：半透明白色圆角
         ar = rects[self.index]
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.active_pill())
+        glow = QtGui.QColor(theme.accent)
+        glow.setAlphaF(0.14)
+        p.setBrush(glow)
+        p.drawRoundedRect(ar.adjusted(-1.0, -1.0, 1.0, 1.0), ar.height() / 2 + 1.0, ar.height() / 2 + 1.0)
+        pill = QtGui.QLinearGradient(ar.topLeft(), ar.bottomRight())
+        c1 = theme.active_pill()
+        c2 = QtGui.QColor(c1).lighter(108)
+        pill.setColorAt(0.0, c2)
+        pill.setColorAt(1.0, c1)
+        p.setBrush(QtGui.QBrush(pill))
         p.drawRoundedRect(ar, ar.height() / 2, ar.height() / 2)
         for i, (key, glyph, label) in enumerate(self.items):
             r = rects[i]
@@ -258,7 +267,14 @@ class NavBar(QtWidgets.QWidget):
             a = 1.0 if active else 0.55 + 0.4 * self.hover[i].x
             p.setFont(icon_font(15))
             p.setPen(theme.pill_text() if active else theme.text(a))
+            p.save()
+            sc = 1.0 if active else 1.0 + 0.06 * clamp(self.hover[i].x, 0.0, 1.0)
+            gx, gy = r.x() + ICON_W / 2.0, r.center().y()
+            p.translate(gx, gy)
+            p.scale(sc, sc)
+            p.translate(-gx, -gy)
             p.drawText(QtCore.QRectF(r.x(), r.y(), ICON_W, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
+            p.restore()
             # 文字：随宽度展开渐显，裁剪在本项矩形内
             extra = self.full_w[i] - ICON_W
             prog = clamp((r.width() - ICON_W) / extra, 0, 1) if extra > 0 else 0

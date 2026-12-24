@@ -11,7 +11,7 @@ import time
 from PySide6 import QtCore, QtGui
 
 from .anim import clamp, ease_out
-from .theme import KIND_COLORS, G, W, icon_font, theme, ui_font
+from .theme import KIND_COLORS, G, W, icon_font, theme, ui_font, ui_metrics
 from .widgets import rounded_pixmap
 
 Qt = QtCore.Qt
@@ -27,6 +27,24 @@ LYRIC_SIZE_MAX = 28
 LYRIC_MAX_W = 800.0
 # 胶囊画在 900px 宽的灵动岛窗口里；给徽标等右侧元素留出余量，避免放大歌词后被窗口裁切。
 LYRIC_CAPSULE_MAX_W = 872.0
+
+# 歌词/长文本字形宽度缓存：文本不变时无需每帧重复测量每个字符。
+_TEXT_METRICS_CACHE: dict[tuple[str, int], tuple[object, float, list[float]]] = {}
+
+
+def _text_metrics(text: str, px: float):
+    key = (text or "", max(1, round(px)))
+    hit = _TEXT_METRICS_CACHE.get(key)
+    if hit is None:
+        fm = ui_metrics(key[1], W.Medium)
+        widths = [0.0]
+        for ch in key[0]:
+            widths.append(widths[-1] + fm.horizontalAdvance(ch))
+        if len(_TEXT_METRICS_CACHE) > 320:
+            _TEXT_METRICS_CACHE.clear()
+        hit = (fm, widths[-1], widths)
+        _TEXT_METRICS_CACHE[key] = hit
+    return hit
 
 
 class PetFace:
@@ -358,11 +376,10 @@ class CompactView:
     def _sync_lyric_width(self):
         """按当前字号与整首最长一行计算胶囊宽度，避免每句都抖动。"""
         if self.lyrics:
-            fm = QtGui.QFontMetrics(self.lyric_font())
+            fm = ui_metrics(self.lyric_px, W.Medium)
             widest = max((fm.horizontalAdvance(x) for x in self.lyrics.lines), default=0)
             if self.lyric_translation:
-                ft = ui_font(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
-                fmt = QtGui.QFontMetrics(ft)
+                fmt = ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
                 widest = max(widest, max((fmt.horizontalAdvance(x) for x in self.lyrics.trans if x), default=0))
             max_w = min(LYRIC_MAX_W, max(760.0, 760.0 * self.lyric_px / LYRIC_SIZE_DEFAULT))
             self._lyr_w = clamp(widest + 160, W_TEXT, max_w)
@@ -453,11 +470,11 @@ class CompactView:
         return self.lyrics.at(self.media_pos() + self.lyric_offset_ms / 1000.0)
 
     def _lyric_width_for(self, text: str, tr: str = "") -> float:
-        fm = QtGui.QFontMetrics(self.lyric_font())
-        w = float(fm.horizontalAdvance(text or ""))
+        fm = ui_metrics(self.lyric_px, W.Medium)
+        w = _text_metrics(text or "", self.lyric_px)[1]
         if tr and self.lyric_translation:
-            ft = ui_font(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
-            w = max(w, float(QtGui.QFontMetrics(ft).horizontalAdvance(tr)))
+            ft = ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
+            w = max(w, float(ft.horizontalAdvance(tr)))
         max_w = min(LYRIC_MAX_W, max(760.0, 760.0 * self.lyric_px / LYRIC_SIZE_DEFAULT))
         return clamp(w + 160.0, 320.0, max_w)
 
@@ -635,8 +652,8 @@ class CompactView:
             t = a.get("type")
             if t in ("volume", "brightness"):
                 return 280, H_ACT
-            fm = QtGui.QFontMetrics(ui_font(13, W.DemiBold))
-            w = 70 + fm.horizontalAdvance(a.get("title", "")) + QtGui.QFontMetrics(ui_font(12)).horizontalAdvance(a.get("sub", ""))
+            fm = ui_metrics(13, W.DemiBold)
+            w = 70 + fm.horizontalAdvance(a.get("title", "")) + ui_metrics(12).horizontalAdvance(a.get("sub", ""))
             return clamp(w + 24, 220, 460), H_ACT
         if m == "subtitle":
             return W_TEXT + nb * 12, H_SUB                        # 固定宽度：说话时不会一直伸缩
@@ -645,10 +662,9 @@ class CompactView:
                 return 190 + nb * 12, H_MEDIA
             h = float(H_MEDIA)
             if self.lyrics:
-                fh = float(QtGui.QFontMetrics(self.lyric_font()).height())
+                fh = float(ui_metrics(self.lyric_px, W.Medium).height())
                 if self.lyric_translation and any(self.lyrics.trans):
-                    ft = ui_font(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
-                    fh += float(QtGui.QFontMetrics(ft).height()) - 4
+                    fh += float(ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal).height()) - 4
                 h = max(h, fh + 14)
             now = time.monotonic()
             w = self._anim_lyric_width(now)
@@ -670,6 +686,7 @@ class CompactView:
         self._peak = self._peak * 0.6 + peak * 0.4
         p.save()
         p.setClipRect(r.adjusted(6, 0, -6, 0), Qt.ClipOperation.IntersectClip)
+        p.translate(0.0, (1.0 - fade) * 3.0)
         if m != "media":
             self.play_rect = None
         if m == "activity":
@@ -757,7 +774,7 @@ class CompactView:
             self._badges(p, r.right() - 14, r.y() + 16, a)
         cy = r.center().y()
         fj, fz = ui_font(12), ui_font(15, W.DemiBold)
-        fmj, fmz = QtGui.QFontMetrics(fj), QtGui.QFontMetrics(fz)
+        fmj, fmz = ui_metrics(12), ui_metrics(15, W.DemiBold)
 
         def tail(fm, text):
             text = " ".join((text or "").split())
@@ -1027,13 +1044,12 @@ class CompactView:
         lyric_px = self.lyric_px if line else 13
         main_font = ui_font(lyric_px, W.Medium)
         p.setFont(main_font)
-        fm = QtGui.QFontMetrics(main_font)
-        full = fm.horizontalAdvance(cur_text)
+        fm, full, prefix = _text_metrics(cur_text, lyric_px)
         rise = 9.0 * lyric_px / 13.0
         show_tr = bool(cur_tr)
         tr_px = max(9, int(round(lyric_px * 0.68)))
         tr_font = ui_font(tr_px, W.Normal)
-        tr_fm = QtGui.QFontMetrics(tr_font)
+        tr_fm = ui_metrics(tr_px, W.Normal)
         top_off = (r.height() - fm.height() - tr_fm.height()) / 2.0 if show_tr else 0.0
         main_h = float(fm.height()) if show_tr else r.height()
         tr_y = r.y() + top_off + fm.height() - 4.0
@@ -1112,9 +1128,6 @@ class CompactView:
                 n = max(1, len(cur_text))
                 if not cprog or len(cprog) != len(cur_text):
                     cprog = [clamp((pfrac - ci / n) * n, 0.0, 1.0) for ci in range(len(cur_text))]
-                prefix = [0.0]
-                for ch0 in cur_text:
-                    prefix.append(prefix[-1] + fm.horizontalAdvance(ch0))
                 x0 = tx + (tw - full) / 2.0
                 accent = QtGui.QColor(theme.accent)
                 base = QtGui.QColor(theme.text(1.0))
