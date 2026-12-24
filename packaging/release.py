@@ -45,19 +45,9 @@ VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
 GIT_CANDIDATES = [
     Path(r"C:\Users\sunsh\AppData\Local\GitHubDesktop\app-3.6.5\resources\app\git\cmd\git.exe"),
 ]
-RELEASE_BODY = """## LumaIsle（光屿）v{version}
+RELEASE_BODY = """## 较上一版本 {previous} 更新了什么
 
-Windows 10 / 11 x64 液态毛玻璃灵动岛桌面控制中心。
-
-### 功能亮点
-- 音乐播放与歌词：逐字卡拉 OK、翻译、字号/时间偏移、胶囊自适应
-- 消息中心：QQ / 微信 / 邮件通知汇总与内容展示
-- 天气预报、24 小时 / 7 日预报与多城市切换
-- 网络代理：Clash 状态、节点、流量、TUN 与系统代理控制
-- 系统检测：CPU / GPU / 内存 / 网络 / 磁盘与高占用进程
-- 设备电量、控制中心、剪贴板 / 文件暂存、实时翻译、用量统计
-- 隐私提醒：麦克风 / 摄像头 / 屏幕共享 / 录制的指示灯与 24h 访问记录
-- 液态玻璃外观、BrimDeck 主题与多套配色
+{changes}
 
 ### 安装包
 - `LumaIsle-{version}-windows-x64.exe`：唯一的发布资产，PySide6 液态玻璃自定义安装向导，内置完整运行环境
@@ -100,6 +90,42 @@ def retry_git(args: list[str], attempts: int = 6) -> None:
         print(f"[git] attempt {i} failed: {last.strip().splitlines()[-1] if last.strip() else 'unknown'}")
         time.sleep(4)
     raise RuntimeError(f"git {' '.join(args)} failed after {attempts} attempts: {last}")
+
+
+def _release_changes(previous_version: str | None) -> str:
+    """Release notes must directly list what changed since the previous release."""
+    if not previous_version:
+        return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
+    tag = f"v{previous_version}"
+    result = git(["log", "--pretty=format:%s", f"{tag}..HEAD"], check=False)
+    subjects: list[str] = []
+    if result.returncode == 0:
+        for raw in result.stdout.splitlines():
+            subject = raw.strip()
+            if not subject or re.match(r"^release:\s*v\d", subject, re.I):
+                continue
+            if subject not in subjects:
+                subjects.append(subject)
+    if not subjects:
+        # Uncommitted source changes are still visible as differences from the tag.
+        diff = git(["diff", "--name-only", tag], check=False)
+        files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+        if files:
+            shown = "、".join(files[:8])
+            more = f" 等 {len(files)} 个文件" if len(files) > 8 else ""
+            subjects.append(f"更新文件：{shown}{more}")
+        else:
+            subjects.append("常规维护更新。")
+    return "\n".join(f"- {s}" for s in subjects)
+
+
+def build_release_body(version: str, previous_version: str | None) -> str:
+    previous = f"v{previous_version}" if previous_version else "（无）"
+    return RELEASE_BODY.format(
+        version=version,
+        previous=previous,
+        changes=_release_changes(previous_version),
+    )
 
 
 def get_token() -> str:
@@ -268,6 +294,7 @@ def main() -> int:
     args = parser.parse_args()
     token = get_token()
     latest = latest_version(token)
+    previous_version = latest[0] if latest else None
     if args.version:
         version = args.version
     elif latest:
@@ -279,6 +306,7 @@ def main() -> int:
         version = m.group(1) if m else "1.0.0"
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit(f"invalid version: {version}")
+    body = build_release_body(version, previous_version)
     print(f"[release] latest={latest[0] if latest else None} -> target={version}", flush=True)
     changed = update_version_files(version)
     if args.skip_build:
@@ -314,12 +342,14 @@ def main() -> int:
         existing = None
     if existing:
         release = existing
+        if release.get("body") != body:
+            release = api("PATCH", f"/repos/{OWNER}/{REPO}/releases/{release['id']}", token, {"body": body})
     else:
         release = api("POST", f"/repos/{OWNER}/{REPO}/releases", token, {
             "tag_name": f"v{version}",
             "target_commitish": "main",
             "name": f"LumaIsle v{version}",
-            "body": RELEASE_BODY.format(version=version),
+            "body": body,
             "draft": True,
             "prerelease": False,
         })
