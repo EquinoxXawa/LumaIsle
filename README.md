@@ -261,6 +261,20 @@ python .\packaging\build_installer.py --version 1.3.0 --iscc "C:\Program Files (
 
 自定义安装向导外壳位于 `packaging/`，构建产物输出到 `dist/`（已被 `.gitignore` 忽略）。
 
+### 发布新版本（GitHub Release）
+
+每次代码更新后运行发布脚本，它会自动完成版本号递增、构建两个安装包、生成校验文件、提交并打 tag、创建 GitHub Release 并上传资产：
+
+```powershell
+# 自动把最新 Release 的 patch 版本 +1（例如 1.3.0 → 1.3.1）
+.\.venv\Scripts\python.exe .\packaging\release.py
+
+# 首次发布或指定版本
+.\.venv\Scripts\python.exe .\packaging\release.py --version 1.3.0
+```
+
+上传资产包括：`LumaIsle-Setup-Custom-<version>.exe`（液态玻璃向导，推荐）、`lumaisle-<version>-windows-x64-setup.exe`（标准 Inno 安装包）和 `SHA256SUMS.txt`。发布凭据从本机 `git credential fill` 读取，不写入仓库。
+
 ---
 
 ## ❓ 常见问题
