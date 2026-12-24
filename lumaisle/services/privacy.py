@@ -128,58 +128,6 @@ class PrivacyService(QtCore.QObject):
             self.history_changed.emit(list(self.history))
 
     @staticmethod
-    def _app_tokens(app: str | None) -> list[str]:
-        name = (app or "").strip()
-        if not name:
-            return []
-        base = os.path.basename(name.replace("\\", "/")) or name
-        if base.lower().endswith(".exe"):
-            base = base[:-4]
-        head = base.split("_", 1)[0]
-        tokens = []
-        for cand in (head, head.rsplit(".", 1)[-1] if "." in head else head):
-            cand = cand.strip().lower()
-            if len(cand) >= 4 and cand not in tokens and cand not in ("svchost", "system", "registry", "windows"):
-                tokens.append(cand)
-        return tokens
-
-    def find_processes(self, app: str | None) -> list:
-        try:
-            import psutil
-        except Exception:
-            return []
-        tokens = self._app_tokens(app)
-        if not tokens:
-            return []
-        found = []
-        for p in psutil.process_iter(["pid", "name", "exe"]):
-            try:
-                nm = (p.info.get("name") or "").lower()
-                exe = (p.info.get("exe") or "").lower()
-                if any(t in nm or t in exe for t in tokens):
-                    found.append(p)
-            except Exception:
-                continue
-        return found
-
-    def end_process(self, app: str | None) -> tuple[bool, str]:
-        procs = self.find_processes(app)
-        if not procs:
-            return False, "未找到对应的占用进程"
-        for p in procs:
-            try:
-                p.terminate()
-            except Exception:
-                pass
-        gone, alive = __import__("psutil").wait_procs(procs, timeout=1.5)
-        for p in alive:
-            try:
-                p.kill()
-            except Exception:
-                pass
-        return True, f"已结束 {len(procs)} 个进程"
-
-    @staticmethod
     def _active(hive, path: str) -> str | None:
         """活动的 LastUsedTimeStart 对应应用名（目录名或 exe 名）。"""
         try:

@@ -6,6 +6,7 @@
     "screen_name": "",
     "hidden_pages": [],
     "theme": "auto",
+    "glass_opacity": 1.0,
     "hide_fullscreen": false,
     "hover_expand_ms": 120,
     "collapse_delay_ms": 320,
@@ -16,18 +17,31 @@
     "expand_mode": "hover",
     "pinned": false,
     "compact_view": "clock",
+    "shape": "notch",
     "edge_strip": false,
     "auto_cycle_s": 30,
-    "passthrough": false
+    "passthrough": false,
+    "draggable": true
   },
   "hotkeys": {
     "toggle": "Ctrl+Alt+I",
     "translate": "Ctrl+Alt+J",
     "clipboard": "Ctrl+Alt+V"
   },
+  "privacy": {
+    "sound": true,
+    "popup": true,
+    "indicator": true,
+    "flash": true,
+    "duration_ms": 5200
+  },
   "media": {
     "auto_show": true,
     "lyrics": true,
+    "lyric_size": 13,
+    "lyric_offset_ms": 0,
+    "lyric_translation": true,
+    "lyric_karaoke": true,
     "netease_log": true,
     "priority": [
       "cloudmusic",
@@ -44,11 +58,39 @@
         "name": "QQ",
         "kind": "qq"
       },
+      "QQToast": {
+        "name": "QQ",
+        "kind": "qq"
+      },
+      "QQExtension": {
+        "name": "QQ",
+        "kind": "qq"
+      },
+      "QQNT": {
+        "name": "QQ",
+        "kind": "qq"
+      },
       "ThunderbirdToast": {
         "name": "邮件",
         "kind": "mail"
       },
       "Weixin": {
+        "name": "微信",
+        "kind": "wechat"
+      },
+      "WeixinToast": {
+        "name": "微信",
+        "kind": "wechat"
+      },
+      "WeixinShare": {
+        "name": "微信",
+        "kind": "wechat"
+      },
+      "WeChat": {
+        "name": "微信",
+        "kind": "wechat"
+      },
+      "WeChatToast": {
         "name": "微信",
         "kind": "wechat"
       }

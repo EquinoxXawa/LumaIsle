@@ -370,7 +370,7 @@ class PrivacyNoticePage(Page):
         self.mic = Label("○ 麦克风（设备）  未使用", 13, W.DemiBold, level=2)
         self.cam = Label("○ 摄像头（设备）  未使用", 13, W.DemiBold, level=2)
         self.screen = Label("○ 屏幕共享 / 录制  未使用", 13, W.DemiBold, level=2)
-        self.foot = Label("若发现陌生应用正在占用麦克风、摄像头或屏幕，请立即关闭它。点击此卡片可收起。",
+        self.foot = Label("仅作隐私提醒：不会关闭应用，也不会阻止屏幕共享或屏幕录制。点击此卡片可收起。",
                           10.5, level=2, wrap=True)
         self.setLayout(vbox(self.kicker, self.head, self.mic, self.cam, self.screen, self.foot,
                             spacing=5, margins=(72, 14, 20, 12)))
