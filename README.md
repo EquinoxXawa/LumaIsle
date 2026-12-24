@@ -2,6 +2,7 @@
 
 > 桌面上的第二条状态栏 —— 一款为 Windows 打造的开源液态毛玻璃灵动岛。  
 > Python + PySide6 · Windows 10 / 11 x64 · MIT License
+> 作者：[EquinoxX](https://github.com/EquinoxXawa) · 项目地址：[EquinoxXawa/LumaIsle](https://github.com/EquinoxXawa/LumaIsle)
 
 <p align="center">
   <img src="docs/screenshots/home.jpg" width="860" alt="LumaIsle 主页">
