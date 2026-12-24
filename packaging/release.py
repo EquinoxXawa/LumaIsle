@@ -9,11 +9,11 @@ Usage:
 The script:
   1. resolves version from latest GitHub release (or --version),
   2. updates version references in packaging/README,
-  3. builds the standard Inno installer (Python 3.12 + uv),
-  4. builds the PySide6 custom installer shell,
-  5. writes dist/SHA256SUMS.txt,
+  3. builds the standard Inno payload (Python 3.12 + uv),
+  4. wraps it in the PySide6 custom liquid-glass installer,
+  5. names the single release asset LumaIsle-<version>-windows-x64.exe,
   6. commits + pushes main, creates/pushes tag vX.Y.Z,
-  7. creates a public GitHub Release and uploads both installers + checksums.
+  7. creates a public GitHub Release and uploads ONLY that custom installer.
 
 Credentials come from `git credential fill` for github.com; no token is stored.
 """
@@ -60,12 +60,10 @@ Windows 10 / 11 x64 液态毛玻璃灵动岛桌面控制中心。
 - 液态玻璃外观、BrimDeck 主题与多套配色
 
 ### 安装包
-- `LumaIsle-Setup-Custom-{version}.exe`：推荐，带液态玻璃安装向导（推荐）
-- `lumaisle-{version}-windows-x64-setup.exe`：标准 Inno Setup 安装包
-- `SHA256SUMS.txt`：安装包校验值
+- `LumaIsle-{version}-windows-x64.exe`：唯一的发布资产，PySide6 液态玻璃自定义安装向导，内置完整运行环境
 
 ### 安装说明
-1. 下载并运行 `LumaIsle-Setup-Custom-{version}.exe`。
+1. 下载并运行 `LumaIsle-{version}-windows-x64.exe`。
 2. 选择安装目录与是否开机自启。
 3. 安装完成后 LumaIsle 将自动启动并常驻屏幕顶部。
 
@@ -191,7 +189,7 @@ def run(cmd: list[str], cwd: Path = ROOT, env: dict | None = None, timeout: int 
     subprocess.run(cmd, cwd=str(cwd), env=env, check=True, timeout=timeout)
 
 
-def build_installers(version: str) -> tuple[Path, Path, Path]:
+def build_installers(version: str) -> tuple[Path, Path]:
     if not PY312.exists():
         raise FileNotFoundError(f"Python 3.12 not found: {PY312}")
     if not INNO.exists():
@@ -216,18 +214,11 @@ def build_installers(version: str) -> tuple[Path, Path, Path]:
          "--specpath", str(ROOT / "build"), str(PACKAGING / "lumaisle_installer_gui.py")],
         env=env, timeout=900)
     built_custom = DIST / "LumaIsle-Setup-Custom.exe"
-    custom = DIST / f"LumaIsle-Setup-Custom-{version}.exe"
+    custom = DIST / f"LumaIsle-{version}-windows-x64.exe"
     if not built_custom.exists():
         raise FileNotFoundError(built_custom)
     custom.write_bytes(built_custom.read_bytes())
-    # checksums
-    sums = DIST / "SHA256SUMS.txt"
-    lines = []
-    for asset in (standard, custom):
-        digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-        lines.append(f"{digest}  {asset.name}")
-    sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return standard, custom, sums
+    return standard, custom
 
 
 def upload_asset(upload_url: str, token: str, path: Path) -> None:
@@ -260,14 +251,13 @@ def upload_asset(upload_url: str, token: str, path: Path) -> None:
     raise RuntimeError(f"upload {path.name} failed: {last}")
 
 
-def copy_installers_release(version: str, release: dict, token: str, standard: Path, custom: Path, sums: Path) -> None:
+def copy_installers_release(version: str, release: dict, token: str, custom: Path) -> None:
     assets = release.get("assets") or []
     existing = {a["name"] for a in assets}
-    for path in (custom, standard, sums):
-        if path.name in existing:
-            print(f"[release] asset already exists, skipping: {path.name}")
-            continue
-        upload_asset(release["upload_url"], token, path)
+    if custom.name in existing:
+        print(f"[release] asset already exists, skipping: {custom.name}")
+        return
+    upload_asset(release["upload_url"], token, custom)
 
 
 def main() -> int:
@@ -292,15 +282,13 @@ def main() -> int:
     print(f"[release] latest={latest[0] if latest else None} -> target={version}", flush=True)
     changed = update_version_files(version)
     if args.skip_build:
-        standard = DIST / f"lumaisle-{version}-windows-x64-setup.exe"
-        custom = DIST / f"LumaIsle-Setup-Custom-{version}.exe"
-        sums = DIST / "SHA256SUMS.txt"
+        standard = None
+        custom = DIST / f"LumaIsle-{version}-windows-x64.exe"
     else:
-        standard, custom, sums = build_installers(version)
-    for p in (standard, custom, sums):
-        if not p.exists():
-            raise FileNotFoundError(p)
-    print(f"[assets] {standard.name} {standard.stat().st_size} bytes\n[assets] {custom.name} {custom.stat().st_size} bytes", flush=True)
+        standard, custom = build_installers(version)
+    if not custom.exists():
+        raise FileNotFoundError(custom)
+    print(f"[assets] {custom.name} {custom.stat().st_size} bytes (single release asset)", flush=True)
     if not args.skip_push:
         git(["add", "-A"])
         staged = git(["diff", "--cached", "--quiet"], check=False).returncode != 0
@@ -335,7 +323,7 @@ def main() -> int:
             "draft": True,
             "prerelease": False,
         })
-    copy_installers_release(version, release, token, standard, custom, sums)
+    copy_installers_release(version, release, token, custom)
     # publish after upload
     if release.get("draft"):
         api("PATCH", f"/repos/{OWNER}/{REPO}/releases/{release['id']}", token, {"draft": False})

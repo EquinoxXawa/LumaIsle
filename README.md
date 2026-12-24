@@ -83,7 +83,7 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
 
 ### 方式一：Windows 安装包
 
-1. 从项目 Releases 下载最新安装包（如 `LumaIsle-<版本>-windows-x64-setup.exe`）。
+1. 从项目 Releases 下载最新安装包（`LumaIsle-<版本>-windows-x64.exe`）。
 2. 运行安装向导，选择安装目录（默认 `%LOCALAPPDATA%\Programs\LumaIsle`）。
 3. 安装包自带独立 Python 运行环境与依赖，无需本机另装 Python。
 4. 从开始菜单启动 **LumaIsle**。实时字幕的日语识别模型在首次使用时下载。
@@ -257,14 +257,14 @@ LumaIsle/
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # 构建 Windows 安装包（需要 Python 3.12 x64、uv、Inno Setup 6）
-python .\packaging\build_installer.py --version 1.3.0 --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --output .\dist
+python .\packaging\build_installer.py --version 1.3.1 --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --output .\dist
 ```
 
 自定义安装向导外壳位于 `packaging/`，构建产物输出到 `dist/`（已被 `.gitignore` 忽略）。
 
 ### 发布新版本（GitHub Release）
 
-每次代码更新后运行发布脚本，它会自动完成版本号递增、构建两个安装包、生成校验文件、提交并打 tag、创建 GitHub Release 并上传资产：
+每次代码更新后运行发布脚本，它会自动完成版本号递增、构建唯一的 custom 安装包、提交并打 tag、创建 GitHub Release 并上传资产：
 
 ```powershell
 # 自动把最新 Release 的 patch 版本 +1（例如 1.3.0 → 1.3.1）
@@ -274,7 +274,7 @@ python .\packaging\build_installer.py --version 1.3.0 --iscc "C:\Program Files (
 .\.venv\Scripts\python.exe .\packaging\release.py --version 1.3.0
 ```
 
-上传资产包括：`LumaIsle-Setup-Custom-<version>.exe`（液态玻璃向导，推荐）、`lumaisle-<version>-windows-x64-setup.exe`（标准 Inno 安装包）和 `SHA256SUMS.txt`。发布凭据从本机 `git credential fill` 读取，不写入仓库。
+发布资产只有一个：`LumaIsle-<version>-windows-x64.exe`（PySide6 液态玻璃 custom 安装包，内置完整运行环境）。不再上传标准 Inno 安装包或校验文件，也不要把旧资产名加回发布流程。发布凭据从本机 `git credential fill` 读取，不写入仓库。
 
 ---
 
