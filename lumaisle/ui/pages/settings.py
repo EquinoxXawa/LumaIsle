@@ -27,13 +27,15 @@ class SettingsPage(Page):
         self._stack.setFixedHeight(420)
 
         self._tabbar = hbox()
-        for i, name in enumerate(["外观", "歌词", "隐私", "页面", "高级"]):
+        self._tab_names = ["外观", "收起", "歌词", "隐私", "页面", "高级"]
+        for i, name in enumerate(self._tab_names):
             b = PillButton(name, height=28)
             b.clicked.connect(lambda idx=i: self.set_tab(idx))
             self._tab_buttons.append(b)
             self._tabbar.addWidget(b)
         self._tabbar.addStretch(1)
         self._stack.addWidget(self._build_appearance())
+        self._stack.addWidget(self._build_compact())
         self._stack.addWidget(self._build_lyrics())
         self._stack.addWidget(self._build_privacy())
         self._stack.addWidget(self._build_pages())
@@ -132,6 +134,50 @@ class SettingsPage(Page):
         w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
         return w
 
+    def _build_compact(self):
+        w = QtWidgets.QWidget()
+        self.v_idle = Label("", 10.5, level=2)
+        self.b_idle = self._btn("切换", lambda: self._cycle_scene("idle_scene", ["both", "clock", "pet"]))
+        self.v_cycle = Label("", 10.5, level=2, num=True)
+        self.b_cycle = self._btn("切换", lambda: self._cycle_scene("auto_cycle_s", [15, 30, 60, 120]))
+        self.v_manual = Label("", 10.5, level=2, num=True)
+        self.b_manual = self._btn("切换", lambda: self._cycle_scene("manual_hold_s", [10, 30, 60, 120]))
+        self.v_pause = Label("", 10.5, level=2, num=True)
+        self.b_pause = self._btn("切换", lambda: self._cycle_scene("music_pause_hold_s", [0, 3, 5, 8, 15]))
+        self.v_scene = Label("", 10.5, level=2)
+        rows = [
+            self._toggle_row("auto_scene", "自动场景切换",
+                             lambda: bool(cfg.get("island.auto_scene", True)),
+                             lambda v: self._set_scene_toggle("auto_scene", v)),
+            self._row("空闲显示", hbox(self.v_idle, self.b_idle, spacing=8)),
+            self._row("空闲轮换间隔", hbox(self.v_cycle, self.b_cycle, spacing=8)),
+            self._row("手动覆盖保留", hbox(self.v_manual, self.b_manual, spacing=8)),
+            self._row("音乐暂停后保留", hbox(self.v_pause, self.b_pause, spacing=8)),
+            self._row("当前收起场景", self.v_scene),
+            self._row("提示", Label("优先级：隐私警示 > 音乐歌词 > 临时通知 > 空闲场景", 10, level=3)),
+        ]
+        w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
+        return w
+
+    def _set_scene_toggle(self, key: str, val: bool):
+        cfg.set(f"island.{key}", bool(val))
+        fn = getattr(self.ctx, "apply_scene_options", None)
+        if fn:
+            fn()
+        self.refresh()
+
+    def _cycle_scene(self, key: str, vals: list):
+        cur = cfg.get(f"island.{key}", vals[0])
+        try:
+            cur = type(vals[0])(cur)
+        except (TypeError, ValueError):
+            pass
+        cfg.set(f"island.{key}", vals[(vals.index(cur) + 1) % len(vals)] if cur in vals else vals[0])
+        fn = getattr(self.ctx, "apply_scene_options", None)
+        if fn:
+            fn()
+        self.refresh()
+
     def _build_privacy(self):
         w = QtWidgets.QWidget()
         rows = []
@@ -200,10 +246,10 @@ class SettingsPage(Page):
         return getattr(self.ctx, "island", None)
 
     def set_tab(self, idx: int):
-        self._tab = max(0, min(4, int(idx)))
+        self._tab = max(0, min(len(self._tab_names) - 1, int(idx)))
         self._stack.setCurrentIndex(self._tab)
         for i, b in enumerate(self._tab_buttons):
-            b.set_text(("● " if i == self._tab else "  ") + ("外观", "歌词", "隐私", "页面", "高级")[i])
+            b.set_text(("● " if i == self._tab else "  ") + self._tab_names[i])
         self.refresh()
 
     def _cycle_theme(self):
@@ -362,6 +408,18 @@ class SettingsPage(Page):
                 self.privacy_history.setText("近 24 小时：" + "；".join(parts))
             else:
                 self.privacy_history.setText("近 24 小时：暂无设备访问记录")
+        if hasattr(self, "v_idle"):
+            idle = cfg.get("island.idle_scene", "both")
+            self.v_idle.setText({"both": "自动轮换时间/小脸", "clock": "时钟", "pet": "小脸"}.get(idle, "自动轮换时间/小脸"))
+            cyc = int(cfg.get("island.auto_cycle_s", 30) or 0)
+            self.v_cycle.setText(f"{cyc} 秒" if cyc > 0 else "不轮换")
+            hold = int(cfg.get("island.manual_hold_s", 30) or 0)
+            self.v_manual.setText(f"{hold} 秒" if hold > 0 else "仅当前场景")
+            pause = int(cfg.get("island.music_pause_hold_s", 8) or 0)
+            self.v_pause.setText(f"{pause} 秒" if pause > 0 else "立即回落")
+            compact = getattr(isl, "compact", None)
+            view = getattr(compact, "view", "clock")
+            self.v_scene.setText({"clock": "时间", "pet": "小脸", "music": "歌词", "monitor": "系统监控"}.get(view, view))
         if hasattr(self, "lifecycle_status"):
             mgr = getattr(self.ctx, "lifecycle", None)
             snap = list(mgr.snapshot()) if mgr is not None else []

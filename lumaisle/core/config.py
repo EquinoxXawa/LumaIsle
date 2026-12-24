@@ -34,6 +34,10 @@ DEFAULTS: dict = {
         "expand_mode": "hover",     # hover = 悬停展开 / always = 常驻展开 / never = 保持收起
         "pinned": False,            # 旧版"保持展开"（兼容）
         "compact_view": "clock",    # 收起态视图：clock / pet / music（滚轮切换）
+        "auto_scene": True,         # 自动场景：隐私警示优先，音乐→歌词，空闲在时间/小脸间轮换
+        "idle_scene": "both",       # 空闲场景：both（时间/小脸轮换）/ clock / pet
+        "manual_hold_s": 30,        # 滚轮手动覆盖自动场景的时长（秒）
+        "music_pause_hold_s": 8,    # 音乐暂停/切歌后保留歌词场景的时长（秒）
         "shape": "notch",           # 收起态形态：notch 顶部刘海 / capsule 悬浮胶囊 / indicator 极简指示条
         "edge_strip": False,        # 收起时仅显示沿吸附边的 4 像素细条
         "auto_cycle_s": 30,         # 时间天气与小形象自动轮换的间隔（秒），0 = 不轮换

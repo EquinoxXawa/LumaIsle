@@ -324,8 +324,7 @@ def main():
                         cfg.get("media.lyric_karaoke", True), save=False)
 
     # ---------------- 媒体 ----------------
-    media_st = {"key": None, "lyr": None, "prev_view": None, "playing": False}
-    back_timer = QtCore.QTimer(app, singleShot=True, interval=8000)
+    media_st = {"key": None, "lyr": None, "playing": False}
 
     def update_lyrics(m):
         k = ctx.lyrics.key(m) if m.get("title") else None
@@ -352,29 +351,13 @@ def main():
             island._kick()
     ctx.lyrics.ready.connect(on_lyrics_ready)
 
-    def back_to_view():
-        # 暂停一段时间后回到原来的收起视图（时间天气 / 小形象）
-        if not compact.playing() and media_st["prev_view"] and compact.view == "music":
-            compact.set_view(media_st["prev_view"])
-            island._kick()
-        media_st["prev_view"] = None
-    back_timer.timeout.connect(back_to_view)
-
     def on_media(m):
         compact.set_media(m)
         P["home"].media.set_media(m)
         update_lyrics(m)
-        playing = bool(m.get("playing") and m.get("title"))
-        key = (m.get("app_id"), m.get("title"), m.get("artist"))
-        if cfg.get("media.auto_show", True):
-            if playing and (not media_st["playing"] or key != media_st["key"]):
-                back_timer.stop()
-                if compact.view in ("clock", "pet"):
-                    media_st["prev_view"] = compact.view
-                    compact.set_view("music")
-            elif not playing and media_st["playing"] and media_st["prev_view"]:
-                back_timer.start()
-        media_st["playing"], media_st["key"] = playing, key
+        # 自动场景：音乐播放 → 显示歌词；暂停/切歌保留 pause_hold_s 秒后回落空闲场景
+        compact.auto_scene_tick()
+        media_st["playing"] = bool(m.get("playing") and m.get("title"))
         island._kick()
     ctx.media.changed.connect(on_media)
 
@@ -404,9 +387,27 @@ def main():
     ctx.audio.volume_changed.connect(on_volume)
     compact.set_view(cfg.get("island.compact_view", "clock"))
 
+    def apply_scene_options(save: bool = False):
+        compact.set_scene_options(
+            auto_scene=bool(cfg.get("island.auto_scene", True)),
+            idle_scene=cfg.get("island.idle_scene", "both"),
+            auto_cycle_s=cfg.get("island.auto_cycle_s", 30),
+            manual_hold_s=cfg.get("island.manual_hold_s", 30),
+            pause_hold_s=cfg.get("island.music_pause_hold_s", 8),
+        )
+        if compact.auto_scene:
+            compact.auto_scene_tick()
+        if save:
+            cfg.save()
+        island._kick()
+
+    ctx.apply_scene_options = apply_scene_options
+    apply_scene_options()
+
     def on_wheel(d):
         v = compact.cycle_view(d)
-        cfg.set("island.compact_view", v)
+        if not compact.auto_scene:
+            cfg.set("island.compact_view", v)
         island._kick()
     island.wheel_compact.connect(on_wheel)
     ctx.brightness.changed.connect(P["ctl"].set_brightness)
@@ -746,15 +747,14 @@ def main():
     tray.activated.connect(on_tray_activated)
     tray.show()
 
-    # ---------------- 收起态：时间天气与小形象每隔几十秒自动轮换 ----------------
-    def auto_cycle():
-        if island.expanded or island.passthrough() or compact.view not in ("clock", "pet"):
+    # ---------------- 收起态自动场景：音乐歌词 / 空闲时间小脸轮换 / 手动覆盖过期 ----------------
+    def scene_tick():
+        if island.expanded or island.passthrough():
             return
-        compact.set_view("pet" if compact.view == "clock" else "clock")
-        island._kick()
-    cyc = int(cfg.get("island.auto_cycle_s", 30) or 0)
-    if cyc > 0:
-        QtCore.QTimer(app, interval=cyc * 1000, timeout=auto_cycle).start()
+        if compact.auto_scene_tick():
+            island._kick()
+    scene_timer = QtCore.QTimer(app, interval=1000, timeout=scene_tick)
+    scene_timer.start()
 
     # ---------------- 全屏时隐藏 ----------------
     _hidden_state = [False]

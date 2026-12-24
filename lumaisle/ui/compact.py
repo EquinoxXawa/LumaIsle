@@ -298,6 +298,15 @@ class CompactView:
         # 收起态视图（滚轮切换）：clock = 时间天气，pet = 可爱形象，music = 音乐
         self.views = ["clock", "pet", "music", "monitor"]
         self.view = "clock"
+        self.auto_scene = True
+        self.idle_scene = "both"
+        self.auto_cycle_s = 30.0
+        self.manual_hold_s = 30.0
+        self.pause_hold_s = 8.0
+        self._manual_until = 0.0
+        self._music_hold_until = 0.0
+        self._idle_cur = "clock"
+        self._idle_last_t = time.monotonic()
         self.monitor: dict = {}
         self._view_t = -10.0
         self.look = QtCore.QPointF(0, 0)      # 光标相对胶囊中心的位置（形象的眼睛会看过去）
@@ -522,11 +531,78 @@ class CompactView:
         if v in self.views:
             self.view = v
 
-    def cycle_view(self, d: int):
+    def set_scene_options(self, auto_scene=None, idle_scene=None, auto_cycle_s=None,
+                          manual_hold_s=None, pause_hold_s=None):
+        """更新自动场景设置；空闲内容支持 both / clock / pet。"""
+        if auto_scene is not None:
+            self.auto_scene = bool(auto_scene)
+            if not self.auto_scene:
+                self._manual_until = 0.0
+        if idle_scene in ("both", "clock", "pet"):
+            self.idle_scene = idle_scene
+            if idle_scene in ("clock", "pet"):
+                self._idle_cur = idle_scene
+                self._idle_last_t = time.monotonic()
+        if auto_cycle_s is not None:
+            try:
+                self.auto_cycle_s = max(0.0, float(auto_cycle_s))
+            except (TypeError, ValueError):
+                pass
+        if manual_hold_s is not None:
+            try:
+                self.manual_hold_s = max(0.0, float(manual_hold_s))
+            except (TypeError, ValueError):
+                pass
+        if pause_hold_s is not None:
+            try:
+                self.pause_hold_s = max(0.0, float(pause_hold_s))
+            except (TypeError, ValueError):
+                pass
+
+    def cycle_view(self, d: int, manual: bool = True):
         i = self.views.index(self.view) if self.view in self.views else 0
         self.view = self.views[(i + (1 if d < 0 else -1)) % len(self.views)]
         self._view_t = time.monotonic()
+        if manual:
+            self._manual_until = time.monotonic() + self.manual_hold_s
+        if self.view in ("clock", "pet") and self.idle_scene == "both":
+            self._idle_cur = self.view
+            self._idle_last_t = time.monotonic()
         return self.view
+
+    def _idle_target(self, now: float) -> str:
+        if self.idle_scene in ("clock", "pet"):
+            self._idle_cur = self.idle_scene
+            self._idle_last_t = now
+            return self._idle_cur
+        # both：每 auto_cycle_s 秒在时间/小脸之间轮换，并记住上一次空闲内容
+        if self.auto_cycle_s > 0 and now - self._idle_last_t >= self.auto_cycle_s:
+            self._idle_cur = "pet" if self._idle_cur == "clock" else "clock"
+            self._idle_last_t = now
+        return self._idle_cur
+
+    def auto_scene_tick(self, now: float | None = None) -> bool:
+        """按优先级更新收起态场景：隐私由灵动岛弹窗覆盖；临时通知由 activity 覆盖；此处管理音乐与空闲。
+
+        返回 True 表示 view 发生变化，调用方应刷新灵动岛尺寸/位置。
+        """
+        now = time.monotonic() if now is None else float(now)
+        if not self.auto_scene:
+            return False
+        if now < self._manual_until:
+            return False
+        old = self.view
+        if self.playing():
+            self._music_hold_until = now + self.pause_hold_s
+            target = "music"
+        elif now < self._music_hold_until:
+            target = "music"
+        else:
+            target = self._idle_target(now)
+        if target != self.view:
+            self.view = target
+            self._view_t = now
+        return self.view != old
 
     def playing(self) -> bool:
         return bool(self.media.get("has_session") and self.media.get("playing") and self.media.get("title"))
