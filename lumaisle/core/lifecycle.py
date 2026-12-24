@@ -159,6 +159,19 @@ class ServiceManager(QtCore.QObject):
             "max_init_ms": max((x["init_ms"] or 0 for x in snap), default=0),
         }
 
+    def retry_failed(self) -> list[str]:
+        """只重试异常/降级服务，不打断正常服务；返回重试名单。"""
+        names = []
+        for name, entry in self._entries.items():
+            if entry.get("status") in ("degraded", "failed"):
+                entry["status"] = "stopped"
+                entry["error"] = ""
+                entry["started_at"] = None
+                names.append(name)
+        if names:
+            self.start(names)
+        return names
+
     def _emit(self):
         try:
             self.changed.emit()

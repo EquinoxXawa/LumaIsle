@@ -53,6 +53,15 @@ class GlassInstaller(QtWidgets.QWidget):
         self._proc = None
         self._phase = "ready"  # ready | installing | done | failed
         self._angle = 0.0
+        self._update_mode = "--update" in sys.argv[1:]
+        self._update_dir = ""
+        if self._update_mode:
+            try:
+                i = sys.argv.index("--update")
+                if i + 1 < len(sys.argv):
+                    self._update_dir = sys.argv[i + 1]
+            except Exception:
+                self._update_dir = ""
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
@@ -88,10 +97,10 @@ class GlassInstaller(QtWidgets.QWidget):
         top.addWidget(close, alignment=QtCore.Qt.AlignmentFlag.AlignTop)
         root.addLayout(top)
 
-        self.headline = QtWidgets.QLabel("把光，放到任务栏之上。")
+        self.headline = QtWidgets.QLabel("更新 LumaIsle，把光留在任务栏之上。" if self._update_mode else "把光，放到任务栏之上。")
         self.headline.setStyleSheet("color:#d8ecff;font-size:20px;font-weight:600;margin-top:4px;")
         root.addWidget(self.headline)
-        self.sub = QtWidgets.QLabel("安装会把这套液态桌面体验放进你的账户目录，无需管理员权限。")
+        self.sub = QtWidgets.QLabel("检测到更新：将替换当前版本的安装文件，保留你的配置与数据，无需管理员权限。" if self._update_mode else "安装会把这套液态桌面体验放进你的账户目录，无需管理员权限。")
         self.sub.setStyleSheet("color:#92a8c8;font-size:12px;")
         self.sub.setWordWrap(True)
         root.addWidget(self.sub)
@@ -113,7 +122,7 @@ class GlassInstaller(QtWidgets.QWidget):
         lab.setFixedWidth(70)
         row.addWidget(lab)
         default_dir = str(Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "LumaIsle")
-        self.path_edit = QtWidgets.QLineEdit(default_dir)
+        self.path_edit = QtWidgets.QLineEdit(self._update_dir or default_dir)
         row.addWidget(self.path_edit, 1)
         browse = QtWidgets.QPushButton("浏览")
         browse.setObjectName("browse")
@@ -144,7 +153,7 @@ class GlassInstaller(QtWidgets.QWidget):
 
         btns = QtWidgets.QHBoxLayout()
         btns.addStretch(1)
-        self.btn_install = QtWidgets.QPushButton("开始安装")
+        self.btn_install = QtWidgets.QPushButton("开始更新" if self._update_mode else "开始安装")
         self.btn_install.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_install.setFixedSize(168, 44)
         self.btn_install.setStyleSheet("QPushButton{border:none;border-radius:22px;color:#08111f;font-size:14px;font-weight:700;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #86e7ff,stop:0.55 #9fb9ff,stop:1 #e3a6ff);}QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #a9f2ff,stop:0.55 #b7ccff,stop:1 #efbaff);}QPushButton:disabled{background:rgba(150,170,200,0.20);color:#8fa3c0;}")
@@ -215,8 +224,8 @@ class GlassInstaller(QtWidgets.QWidget):
         if rc in (0, 3010):
             self._phase = "done"
             self.bar.setValue(100)
-            self.headline.setText("安装完成，光已就位。")
-            self.sub.setText("LumaIsle 已安装到所选目录。")
+            self.headline.setText("更新完成，光已就位。" if self._update_mode else "安装完成，光已就位。")
+            self.sub.setText("LumaIsle 已更新到所选目录。" if self._update_mode else "LumaIsle 已安装到所选目录。")
             self.status.setText("安装完成")
             self.btn_install.setText("完成")
             self.btn_install.setEnabled(True)

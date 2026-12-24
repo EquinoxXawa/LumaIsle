@@ -68,7 +68,8 @@ class NavBar(QtWidgets.QWidget):
 
     def set_items(self, items, current):
         self.items = items
-        self.index = self.keys().index(current)
+        keys = self.keys()
+        self.index = keys.index(current) if current in keys else 0
         fm = QtGui.QFontMetrics(self.font_)
         self.full_w = [ICON_W + fm.horizontalAdvance(label) + 46 for _, _, label in items]
         self.w = [Spring(ICON_W, 260, 0.56, 0.05) for _ in items]
@@ -117,32 +118,72 @@ class NavBar(QtWidgets.QWidget):
             self._t.stop()
 
     def _rects(self) -> list[QtCore.QRectF]:
-        """「主页」标签固定在播放器封面正上方；最后一个标签放在与之对称的位置，
-        中间的标签按比例均分间距，整排左右居中。没有锚点时整组居中。"""
+        """自适应顶栏布局：优先让当前项在播放器封面上方对齐；若空间不足
+        （页面全开 / 标签较长 / 窗口较窄），自动改用居中压缩布局，保证
+        每一项都留在导航栏内且互不重叠。"""
         widths = [max(ICON_W * 0.7, s.x) for s in self.w]
         n = len(widths)
+        if n == 0:
+            return []
         right = sum(b.width() + 2 for b in self.right_buttons)
         h = self.height()
+        margin = 2.0
+        avail = max(20.0, self.width() - 2 * margin - right)
         ax = None
         if self.anchor_fn is not None:
             try:
                 ax = self.anchor_fn()
             except Exception:  # noqa: BLE001
                 ax = None
+        left = None
+        gap = GAP
         if ax is not None and n > 1:
             left = ax - widths[0] / 2
             end = self.width() - ax + widths[-1] / 2          # 与主页标签对称
-            end = min(end, self.width() - right - 6)
+            end = min(end, self.width() - right - margin)
             gap = (end - left - sum(widths)) / (n - 1)
-            gap = max(GAP * 0.5, gap)
-        else:
-            gap = GAP
-            left = (self.width() - (sum(widths) + gap * (n - 1))) / 2
-        x = max(2.0, left)
+            # 锚点只负责把第一项放在封面正上方；当最小间距仍放不下时，
+            # 放弃锚点，整组居中压缩，避免旧实现里 floor gap 把尾巴顶出栏外。
+            if gap < 4.0 or left < margin or (left + sum(widths) + gap * (n - 1)) > self.width() - right - margin:
+                left = None
+        if left is None:
+            gap = min(GAP, max(4.0, (avail - sum(widths)) / (n - 1)) if n > 1 else 0.0)
+            total = sum(widths) + gap * (n - 1)
+            if total > avail:
+                min_w = max(16.0, ICON_W * 0.55)
+                # 先压缩宽度，再压间距；极端情况下也保证所有项完整可见
+                target = max(sum(min_w for _ in widths), avail - gap * (n - 1))
+                scale = target / max(1.0, sum(widths))
+                widths = [max(min_w, w * scale) for w in widths]
+                gap = max(2.0, min(GAP, (avail - sum(widths)) / (n - 1) if n > 1 else 0.0))
+                total = sum(widths) + gap * (n - 1)
+                if total > avail:
+                    gap = 0.0
+                    total = sum(widths)
+                    if total > avail:
+                        scale2 = avail / max(1.0, total)
+                        widths = [w * scale2 for w in widths]
+                        total = sum(widths)
+            left = margin + right / 2.0 + (avail - total) / 2.0
+            # With right buttons the group should use the free area ending before them.
+            left = margin + (avail - total) / 2.0
+        x = max(margin, left)
         out = []
         for w in widths:
             out.append(QtCore.QRectF(x, 2, w, h - 4))
             x += w + gap
+        # Final safety clamp: if anything still spills, scale the whole group to fit.
+        limit = self.width() - margin - right
+        if out and out[-1].right() > limit + 0.01:
+            total = out[-1].right() - out[0].left()
+            scale = max(0.2, (limit - margin) / max(1.0, total))
+            base = margin
+            x = base
+            out = []
+            for w in widths:
+                w2 = max(8.0, w * scale)
+                out.append(QtCore.QRectF(x, 2, w2, h - 4))
+                x += w2 + gap * scale
         return out
 
     def _hit(self, pos: QtCore.QPointF) -> int:

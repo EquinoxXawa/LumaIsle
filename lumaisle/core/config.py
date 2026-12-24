@@ -6,12 +6,14 @@ import copy
 import json
 import os
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtCore
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config.json"
+CONFIG_BACKUP = ROOT / "config.backup.json"
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
@@ -48,6 +50,10 @@ DEFAULTS: dict = {
         "toggle": "Ctrl+Alt+I",
         "translate": "Ctrl+Alt+J",
         "clipboard": "Ctrl+Alt+V",
+    },
+    "update": {
+        "auto_check": True,          # 仅自动检查新版本，不自动下载/安装
+        "skipped_version": "",       # 用户选择忽略的版本
     },
     "privacy": {
         "sound": True,
@@ -179,17 +185,64 @@ class Config(QtCore.QObject):
         super().__init__()
         self._lock = threading.RLock()
         self.data: dict = copy.deepcopy(DEFAULTS)
+        self.recovery_note = ""
         self.load()
 
     def load(self):
         user = {}
+        self.recovery_note = ""
         if CONFIG_PATH.exists():
             try:
-                user = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                raw = CONFIG_PATH.read_text(encoding="utf-8")
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ValueError("config.json 根节点必须是对象")
+                user = parsed
+                # 保留一份可用配置作为异常恢复点（不覆盖已有的无效备份判断）
+                try:
+                    if CONFIG_BACKUP.exists():
+                        old_ok = False
+                        try:
+                            old_ok = isinstance(json.loads(CONFIG_BACKUP.read_text(encoding="utf-8")), dict)
+                        except Exception:
+                            old_ok = False
+                        if not old_ok:
+                            CONFIG_BACKUP.write_text(raw, encoding="utf-8")
+                    else:
+                        CONFIG_BACKUP.write_text(raw, encoding="utf-8")
+                except Exception:
+                    pass
             except Exception as e:  # noqa: BLE001
-                print("config.json 解析失败，使用默认值：", e)
+                # 损坏配置先隔离保存，再尝试从上次备份恢复
+                try:
+                    DATA_DIR.mkdir(exist_ok=True)
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    broken = DATA_DIR / f"config-corrupt-{stamp}.json"
+                    broken.write_bytes(CONFIG_PATH.read_bytes())
+                    self.recovery_note = f"配置文件损坏，已隔离到 {broken.name}"
+                except Exception:
+                    self.recovery_note = "配置文件损坏"
+                backup_ok = False
+                if CONFIG_BACKUP.exists():
+                    try:
+                        b = json.loads(CONFIG_BACKUP.read_text(encoding="utf-8"))
+                        if isinstance(b, dict):
+                            user = b
+                            backup_ok = True
+                            self.recovery_note += "，已从 config.backup.json 恢复"
+                    except Exception:
+                        backup_ok = False
+                if not backup_ok:
+                    user = {}
+                    self.recovery_note += "，已使用默认配置"
+                print("config.json 解析失败：", e, self.recovery_note)
         with self._lock:
             self.data = _merge(DEFAULTS, user)
+        if self.recovery_note:
+            try:
+                self.save()
+            except Exception:
+                pass
         if not CONFIG_PATH.exists():
             self.save()
 
@@ -197,6 +250,19 @@ class Config(QtCore.QObject):
         with self._lock:
             text = json.dumps(self.data, ensure_ascii=False, indent=2)
         tmp = CONFIG_PATH.with_suffix(".tmp")
+        # 写入前把上一份有效配置保留为备份；无效的备份不覆盖
+        try:
+            if CONFIG_PATH.exists():
+                old_raw = CONFIG_PATH.read_text(encoding="utf-8")
+                old_ok = False
+                try:
+                    old_ok = isinstance(json.loads(old_raw), dict)
+                except Exception:
+                    old_ok = False
+                if old_ok:
+                    CONFIG_BACKUP.write_text(old_raw, encoding="utf-8")
+        except Exception:
+            pass
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, CONFIG_PATH)
 
@@ -218,6 +284,31 @@ class Config(QtCore.QObject):
             cur[parts[-1]] = value
         if save:
             self.save()
+
+    def reset_to_defaults(self, save: bool = True):
+        """恢复所有设置为默认值（保留备份文件供回滚）。"""
+        with self._lock:
+            self.data = copy.deepcopy(DEFAULTS)
+        if save:
+            self.save()
+
+    def export_to(self, path: str):
+        """导出当前配置（含所有公开设置；调用方应提示用户不要分享密钥字段）。"""
+        p = Path(path)
+        with self._lock:
+            text = json.dumps(self.data, ensure_ascii=False, indent=2)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def import_from(self, path: str):
+        """导入配置 JSON；无效文件抛异常，不破坏当前配置。"""
+        p = Path(path)
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("配置文件必须是 JSON 对象")
+        with self._lock:
+            self.data = _merge(DEFAULTS, raw)
+        self.save()
 
 
 cfg = Config()

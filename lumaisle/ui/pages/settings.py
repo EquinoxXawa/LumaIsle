@@ -3,18 +3,114 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.config import cfg
+from ...core.version import APP_VERSION, RELEASES_URL
 from ...services.privacy import friendly_app
 from ..compact import LYRIC_SIZE_DEFAULT, LYRIC_SIZE_MAX, LYRIC_SIZE_MIN
 from ..theme import G, W, THEME_NAMES, theme
-from ..widgets import Card, Label, PillButton, Slider, hbox, vbox
+from ..widgets import Card, Label, LineEdit, PillButton, ScrollArea, Slider, hbox, vbox
 from .base import Page
 
 
+class HotkeyDialog(QtWidgets.QDialog):
+    """录制新的全局快捷键；必须有修饰键 + 主键。"""
+
+    def __init__(self, parent, title: str, current: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle("设置快捷键")
+        self.setModal(True)
+        self.setMinimumWidth(360)
+        self.chord = ""
+        self.setStyleSheet("QDialog{background:#151a28;color:#e8eefc}QLabel{color:#e8eefc;font-size:13px}")
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.addWidget(QtWidgets.QLabel(f"{title} · 当前：{current or '未设置'}"))
+        tip = QtWidgets.QLabel("请按下新的快捷键（至少包含 Ctrl / Alt / Shift 之一），按 Esc 取消。")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        self.preview = QtWidgets.QLabel("等待按键…")
+        self.preview.setStyleSheet("font-size:18px;font-weight:600;color:#9ec5ff;padding:8px 0")
+        lay.addWidget(self.preview)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        cancel = QtWidgets.QPushButton("取消")
+        cancel.clicked.connect(self.reject)
+        ok = QtWidgets.QPushButton("确定")
+        ok.clicked.connect(self._accept)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        lay.addLayout(row)
+
+    @staticmethod
+    def chord_from_event(event) -> str:
+        key = event.key()
+        mods = event.modifiers()
+        key_name = {
+            QtCore.Qt.Key.Key_Control: "Ctrl",
+            QtCore.Qt.Key.Key_Shift: "Shift",
+            QtCore.Qt.Key.Key_Alt: "Alt",
+            QtCore.Qt.Key.Key_Meta: "Win",
+        }.get(key)
+        if key_name:
+            return ""
+        if key in (QtCore.Qt.Key.Key_Escape,):
+            return ""
+        parts = []
+        if mods & QtCore.Qt.KeyboardModifier.ControlModifier:
+            parts.append("Ctrl")
+        if mods & QtCore.Qt.KeyboardModifier.AltModifier:
+            parts.append("Alt")
+        if mods & QtCore.Qt.KeyboardModifier.ShiftModifier:
+            parts.append("Shift")
+        if mods & QtCore.Qt.KeyboardModifier.MetaModifier:
+            parts.append("Win")
+        if not parts:
+            return ""
+        text = event.text().strip()
+        if not text or len(text) > 1:
+            text = {
+                QtCore.Qt.Key.Key_Space: "Space",
+                QtCore.Qt.Key.Key_Return: "Enter",
+                QtCore.Qt.Key.Key_Enter: "Enter",
+                QtCore.Qt.Key.Key_Tab: "Tab",
+                QtCore.Qt.Key.Key_Backspace: "Backspace",
+                QtCore.Qt.Key.Key_Delete: "Delete",
+                QtCore.Qt.Key.Key_Insert: "Insert",
+                QtCore.Qt.Key.Key_Home: "Home",
+                QtCore.Qt.Key.Key_End: "End",
+                QtCore.Qt.Key.Key_PageUp: "PageUp",
+                QtCore.Qt.Key.Key_PageDown: "PageDown",
+            }.get(key)
+            if not text:
+                if QtCore.Qt.Key.Key_F1 <= key <= QtCore.Qt.Key.Key_F24:
+                    text = f"F{key - QtCore.Qt.Key.Key_F1 + 1}"
+                else:
+                    return ""
+        parts.append(text.upper() if len(text) == 1 else text)
+        return "+".join(parts)
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key.Key_Escape:
+            self.reject()
+            return
+        chord = self.chord_from_event(event)
+        if chord:
+            self.chord = chord
+            self.preview.setText(chord)
+        event.accept()
+
+    def _accept(self):
+        if not self.chord:
+            self.preview.setText("请先按下一个有效的快捷键组合")
+            return
+        self.accept()
+
+
 class SettingsPage(Page):
-    key, glyph, title, height = "settings", G.GEAR, "设置", 520
+    key, glyph, title, height = "settings", G.GEAR, "设置", 540
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -23,8 +119,14 @@ class SettingsPage(Page):
         self._togglers: dict[str, tuple[PillButton, callable]] = {}
         self._values: dict[str, Label] = {}
         self._tab_buttons: list[PillButton] = []
+        self._filter_rows: list[tuple[QtWidgets.QWidget, str]] = []
+        self._hotkey_labels: dict[str, Label] = {}
+        self._reset_armed_until = 0.0
+        self._setting_note_text = ""
         self._stack = QtWidgets.QStackedWidget()
         self._stack.setFixedHeight(420)
+        self.search = LineEdit("搜索当前分类的设置项…")
+        self.search.textChanged.connect(self._apply_filter)
 
         self._tabbar = hbox()
         self._tab_names = ["外观", "收起", "歌词", "隐私", "页面", "高级"]
@@ -34,20 +136,41 @@ class SettingsPage(Page):
             self._tab_buttons.append(b)
             self._tabbar.addWidget(b)
         self._tabbar.addStretch(1)
-        self._stack.addWidget(self._build_appearance())
-        self._stack.addWidget(self._build_compact())
-        self._stack.addWidget(self._build_lyrics())
-        self._stack.addWidget(self._build_privacy())
-        self._stack.addWidget(self._build_pages())
-        self._stack.addWidget(self._build_advanced())
-        self.setLayout(vbox(self._tabbar, self._stack, spacing=8, margins=(4, 2, 4, 2)))
+        self._stack.addWidget(self._wrap_scroll(self._build_appearance()))
+        self._stack.addWidget(self._wrap_scroll(self._build_compact()))
+        self._stack.addWidget(self._wrap_scroll(self._build_lyrics()))
+        self._stack.addWidget(self._wrap_scroll(self._build_privacy()))
+        self._stack.addWidget(self._wrap_scroll(self._build_pages()))
+        self._stack.addWidget(self._wrap_scroll(self._build_advanced()))
+        self.setLayout(vbox(self.search, self._tabbar, self._stack, spacing=8, margins=(4, 2, 4, 2)))
 
     # ---------------- helpers ----------------
     def _row(self, title: str, right: QtWidgets.QWidget):
         card = Card(radius=14)
         card.setLayout(hbox(Label(title, 11.5, W.DemiBold), None, right,
                             spacing=8, margins=(12, 4, 10, 4)))
+        self._filter_rows.append((card, title))
         return card
+
+    @staticmethod
+    def _wrap_scroll(inner: QtWidgets.QWidget) -> ScrollArea:
+        sa = ScrollArea()
+        inner.setContentsMargins(0, 0, 0, 0)
+        sa.inner.setLayout(vbox(inner, None, spacing=0, margins=(0, 0, 2, 0)))
+        return sa
+
+    def _apply_filter(self, text: str = ""):
+        q = str(text or "").strip().lower()
+        for card, title in self._filter_rows:
+            try:
+                card.setVisible((not q) or (q in title.lower()))
+            except RuntimeError:
+                pass
+
+    def _note(self, text: str):
+        self._setting_note_text = str(text or "")
+        if hasattr(self, "setting_note"):
+            self.setting_note.setText(self._setting_note_text)
 
     def _btn(self, text: str, click, height: int = 26) -> PillButton:
         b = PillButton(text, height=height)
@@ -227,8 +350,48 @@ class SettingsPage(Page):
     def _build_advanced(self):
         w = QtWidgets.QWidget()
         self.lifecycle_status = Label("服务状态：读取中…", 10.5, level=2, wrap=True)
+        self.b_retry_services = self._btn("重试异常服务", self._retry_services)
+        svc = Card(radius=14)
+        svc.setLayout(vbox(Label("后台服务状态", 11.5, W.DemiBold), self.lifecycle_status,
+                           hbox(None, self.b_retry_services), spacing=6, margins=(12, 8, 10, 8)))
+        self._filter_rows.append((svc, "后台服务状态 服务"))
+        self.v_version = Label(f"当前版本 v{APP_VERSION}", 10.5, level=2, num=True)
+        self.update_status = Label("尚未检查更新", 10.5, level=2, wrap=True)
+        self.b_update_check = self._btn("检查更新", self._check_update)
+        self.b_update_download = self._btn("下载更新", self._download_update)
+        self.b_update_install = self._btn("运行安装包", self._install_update)
+        self.b_update_skip = self._btn("忽略此版本", self._skip_update)
+        for b in (self.b_update_download, self.b_update_install, self.b_update_skip):
+            b.hide()
+        upd = Card(radius=14)
+        upd.setLayout(vbox(
+            hbox(Label("版本与更新", 11.5, W.DemiBold), self.v_version, None, self.b_update_check, spacing=8),
+            self.update_status,
+            hbox(self.b_update_download, self.b_update_install, self.b_update_skip, None, spacing=8),
+            Label("自动检查仅联网读取版本信息，不会自动下载或安装；安装前由你在安装向导中确认。", 10, level=3, wrap=True),
+            spacing=6, margins=(12, 8, 10, 8)))
+        self._filter_rows.append((upd, "版本 更新 自动更新 安装"))
+        self._toggle_row("update_auto_check", "自动检查更新（不自动下载/安装）",
+                         lambda: bool(cfg.get("update.auto_check", True)),
+                         lambda v: cfg.set("update.auto_check", bool(v)))
+        hotkeys = []
+        for key, title in (("toggle", "显示/隐藏灵动岛"), ("translate", "翻译剪贴板"),
+                           ("clipboard", "打开剪贴板页")):
+            lbl = Label("读取中…", 10.5, level=2, num=True)
+            self._hotkey_labels[key] = lbl
+            hotkeys.append(self._row(f"全局快捷键 · {title}",
+                                     hbox(lbl, self._btn("设置", lambda k=key, t=title: self._edit_hotkey(k, t)),
+                                          spacing=8)))
+        self.setting_note = Label("", 10.5, level=2, wrap=True)
+        self.b_reset_config = self._btn("恢复默认", self._reset_config)
         rows = [
-            self._row("后台服务状态", self.lifecycle_status),
+            svc,
+            upd,
+            *hotkeys,
+            self._row("导出配置", self._btn("导出…", self._export_config)),
+            self._row("导入配置", self._btn("导入…", self._import_config)),
+            self._row("恢复默认配置", self.b_reset_config),
+            self._row("配置操作状态", self.setting_note),
             self._row("编辑配置文件", self._btn("打开", self._open_config)),
             self._row("重新加载配置", self._btn("重新加载", self._reload)),
             self._row("打开数据目录", self._btn("打开", self._open_data)),
@@ -236,7 +399,7 @@ class SettingsPage(Page):
                              lambda: bool(getattr(self.ctx, "autostart_enabled", lambda: False)()),
                              lambda v: getattr(self.ctx, "set_autostart", lambda: None)()),
             self._row("退出 LumaIsle", self._btn("退出", self._quit)),
-                self._row("关于", Label("LumaIsle · 光屿桌面控制中心\n参考 BrimDeck (Apache-2.0) 视觉结构", 10, level=3)),
+            self._row("关于", Label("LumaIsle · 光屿桌面控制中心\n参考 BrimDeck (Apache-2.0) 视觉结构", 10, level=3)),
         ]
         w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
         return w
@@ -250,6 +413,7 @@ class SettingsPage(Page):
         self._stack.setCurrentIndex(self._tab)
         for i, b in enumerate(self._tab_buttons):
             b.set_text(("● " if i == self._tab else "  ") + self._tab_names[i])
+        self._apply_filter(self.search.text() if hasattr(self, "search") else "")
         self.refresh()
 
     def _cycle_theme(self):
@@ -357,6 +521,159 @@ class SettingsPage(Page):
         if fn:
             fn()
 
+    # ---------------- update / hotkeys / config tools ----------------
+    def bind_update(self, updater):
+        self.ctx.update = updater
+        updater.checking.connect(self._on_update_checking)
+        updater.available.connect(self._on_update_available)
+        updater.up_to_date.connect(self._on_update_uptodate)
+        updater.failed.connect(self._on_update_failed)
+        updater.download_progress.connect(self._on_download_progress)
+        updater.downloaded.connect(self._on_update_downloaded)
+        updater.download_failed.connect(self._on_update_failed)
+        self.refresh()
+
+    def _check_update(self):
+        upd = getattr(self.ctx, "update", None)
+        if upd is not None:
+            upd.check(manual=True)
+
+    def _download_update(self):
+        upd = getattr(self.ctx, "update", None)
+        if upd is not None:
+            self.update_status.setText("开始下载更新…")
+            upd.download()
+
+    def _install_update(self):
+        upd = getattr(self.ctx, "update", None)
+        if upd is None:
+            return
+        if upd.install():
+            self.update_status.setText("已打开安装向导，请按向导提示确认安装完成。")
+
+    def _skip_update(self):
+        upd = getattr(self.ctx, "update", None)
+        info = getattr(upd, "latest_info", {}) if upd is not None else {}
+        v = str(info.get("version") or "")
+        if v:
+            cfg.set("update.skipped_version", v)
+            self._note(f"已忽略版本 v{v}；后续仍可在检查更新后手动查看。")
+            self.refresh()
+
+    def _on_update_checking(self):
+        self.b_update_check.setEnabled(False)
+        self.b_update_check.set_text("检查中…")
+        self.update_status.setText("正在检查 GitHub Releases…")
+
+    def _on_update_available(self, info):
+        self.b_update_check.setEnabled(True)
+        self.b_update_check.set_text("检查更新")
+        self._update_info = dict(info or {})
+        v = str(info.get("version") or "")
+        skipped = str(cfg.get("update.skipped_version", "") or "")
+        notes = " ".join(str(info.get("notes") or "").split())
+        status = f"发现新版本 v{v}（当前 v{APP_VERSION}）"
+        if notes:
+            status += f"：{notes[:100]}"
+        if v and v == skipped:
+            status = f"新版本 v{v} 已被忽略"
+        self.update_status.setText(status)
+        hide = (not v) or (v == skipped)
+        self.b_update_download.setVisible(not hide)
+        self.b_update_skip.setVisible(not hide)
+        self.b_update_install.setVisible(bool(getattr(self.ctx.update, "downloaded_path", "")))
+
+    def _on_update_uptodate(self, version):
+        self.b_update_check.setEnabled(True)
+        self.b_update_check.set_text("检查更新")
+        self.update_status.setText(f"当前已是最新版本 v{version}")
+        self.b_update_download.hide()
+        self.b_update_skip.hide()
+        self.b_update_install.hide()
+
+    def _on_update_failed(self, err):
+        self.b_update_check.setEnabled(True)
+        self.b_update_check.set_text("检查更新")
+        self.update_status.setText(f"更新操作失败：{err}")
+        upd = getattr(self.ctx, "update", None)
+        if upd is not None and getattr(upd, "downloaded_path", ""):
+            self.b_update_install.setVisible(True)
+
+    def _on_download_progress(self, received, total):
+        if total and total > 0:
+            self.update_status.setText(f"正在下载更新… {int(received * 100 / total)}%（{received // 1024} KB / {total // 1024} KB）")
+        else:
+            self.update_status.setText(f"正在下载更新… {received // 1024} KB")
+
+    def _on_update_downloaded(self, path):
+        name = Path(str(path)).name
+        self.update_status.setText(f"更新包已下载：{name}。点击“运行安装包”，在安装向导中确认更新。")
+        self.b_update_download.hide()
+        self.b_update_skip.hide()
+        self.b_update_install.setVisible(True)
+
+    def _edit_hotkey(self, key: str, title: str):
+        cur = str(cfg.get(f"hotkeys.{key}", "") or "")
+        dlg = HotkeyDialog(self, title, cur)
+        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted and dlg.chord:
+            cfg.set(f"hotkeys.{key}", dlg.chord)
+            fn = getattr(self.ctx, "register_hotkeys", None)
+            if fn:
+                fn()
+            self._note(f"已更新快捷键：{title} → {dlg.chord}（若被占用会自动尝试备用）")
+            self.refresh()
+
+    def _export_config(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "导出 LumaIsle 配置", str(Path.home() / "lumaisle-config.json"), "JSON (*.json)")
+        if not path:
+            return
+        try:
+            fn = getattr(self.ctx, "export_config", None) or cfg.export_to
+            fn(path)
+            self._note(f"配置已导出：{path}")
+        except Exception as exc:  # noqa: BLE001
+            self._note(f"导出失败：{exc}")
+
+    def _import_config(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "导入 LumaIsle 配置", str(Path.home()), "JSON (*.json)")
+        if not path:
+            return
+        try:
+            fn = getattr(self.ctx, "import_config", None) or cfg.import_from
+            fn(path)
+            self._note(f"配置已导入并重新加载：{path}")
+            self.refresh()
+        except Exception as exc:  # noqa: BLE001
+            self._note(f"导入失败：{exc}")
+
+    def _reset_config(self):
+        now = time.time()
+        if now > self._reset_armed_until:
+            self._reset_armed_until = now + 4.0
+            self.b_reset_config.set_text("再次点击确认")
+            self._note("再次点击“恢复默认”确认；将重置全部设置并重新加载。")
+            return
+        self._reset_armed_until = 0.0
+        self.b_reset_config.set_text("恢复默认")
+        try:
+            fn = getattr(self.ctx, "reset_config", None) or cfg.reset_to_defaults
+            fn()
+            self._note("已恢复默认配置并重新加载。")
+            self.refresh()
+        except Exception as exc:  # noqa: BLE001
+            self._note(f"恢复默认失败：{exc}")
+
+    def _retry_services(self):
+        mgr = getattr(self.ctx, "lifecycle", None)
+        if mgr is None:
+            self._note("服务管理器未接入")
+            return
+        names = mgr.retry_failed()
+        self._note(f"已重试 {len(names)} 个异常服务：{'、'.join(names)}" if names else "没有需要重试的异常服务")
+        self.refresh()
+
     def refresh(self):
         isl = self._isl()
         # appearance values
@@ -432,6 +749,23 @@ class SettingsPage(Page):
                 self.lifecycle_status.setText(text)
             else:
                 self.lifecycle_status.setText("服务状态：未接入")
+        for key, lbl in getattr(self, "_hotkey_labels", {}).items():
+            lbl.setText(str(cfg.get(f"hotkeys.{key}", "") or "未设置"))
+        if hasattr(self, "update_status"):
+            upd = getattr(self.ctx, "update", None)
+            self.v_version.setText(f"当前版本 v{APP_VERSION}")
+            if upd is not None:
+                info = getattr(upd, "latest_info", {}) or {}
+                v = str(info.get("version") or "")
+                path = str(getattr(upd, "downloaded_path", "") or "")
+                if not self.update_status.text() or self.update_status.text() in ("尚未检查更新",):
+                    self.update_status.setText(
+                        f"自动检查仅读取版本信息，不会自动下载或安装。\n最新发布：{v or '尚未检查'}")
+                self.b_update_download.setVisible(bool(v) and v != str(cfg.get("update.skipped_version", "") or "") and not path)
+                self.b_update_skip.setVisible(bool(v) and v != str(cfg.get("update.skipped_version", "") or "") and not path)
+                self.b_update_install.setVisible(bool(path))
+            if hasattr(self, "setting_note"):
+                self.setting_note.setText(self._setting_note_text)
         # page buttons
         for key, btn in self._page_btns.items():
             enabled = isl is not None and key in isl.nav.keys()

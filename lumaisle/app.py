@@ -183,6 +183,7 @@ def main():
     from .services.clipboard import ClipboardService
     from .services.mailcheck import MailCheckService
     from .services.media import MediaService
+    from .services.updater import UpdateService
     from .services.notify import NotifyService
     from .services.stocks import StockService
     from .services.system import RadioService, WindowService
@@ -216,6 +217,7 @@ def main():
     theme.set_mode(cfg.get("island.theme", "auto"))
     ctx = SimpleNamespace()
     ctx.media = MediaService()
+    ctx.update = UpdateService()
     ctx.audio = AudioService()
     ctx.brightness = BrightnessService()
     ctx.radio = RadioService()
@@ -250,6 +252,7 @@ def main():
     settings_page = SettingsPage(ctx)
     pages.append(settings_page)
     ctx.pages["settings"] = settings_page
+    settings_page.bind_update(ctx.update)
     P = ctx.pages
 
     def peak():
@@ -264,6 +267,7 @@ def main():
     ctx.lifecycle = ServiceManager(app)
     for _name, _svc, _essential, _group in (
         ("media", ctx.media, True, "core"), ("audio", ctx.audio, True, "core"),
+        ("update", ctx.update, False, "background"),
         ("brightness", ctx.brightness, True, "core"), ("radio", ctx.radio, True, "core"),
         ("windows", ctx.windows, True, "core"), ("notify", ctx.notify, True, "core"),
         ("translate", ctx.translate, True, "core"), ("clipboard", ctx.clipboard, True, "core"),
@@ -589,8 +593,20 @@ def main():
         set_lyric_size(cfg.get("media.lyric_size", LYRIC_SIZE_DEFAULT))
         apply_lyric_options(cfg.get("media.lyric_offset_ms", 0), cfg.get("media.lyric_translation", True),
                             cfg.get("media.lyric_karaoke", True), save=False)
+        apply_scene_options()
         ctx.weather.refresh()
         island.activity({"glyph": G.CHECK, "title": "配置已重新加载"}, 1.8)
+
+    def reset_config():
+        cfg.reset_to_defaults()
+        reload_cfg()
+
+    def import_config(path: str):
+        cfg.import_from(path)
+        reload_cfg()
+
+    def export_config(path: str):
+        cfg.export_to(path)
 
     def build_menu(menu: QtWidgets.QMenu):
         pm = menu.addMenu("显示页面")
@@ -654,6 +670,10 @@ def main():
 
     island.menu_requested.connect(show_menu)
     ctx.reload_cfg = reload_cfg
+    ctx.reset_config = reset_config
+    ctx.import_config = import_config
+    ctx.export_config = export_config
+    ctx.register_hotkeys = lambda: island.register_hotkeys()
     ctx.set_page_enabled = set_page_enabled
     ctx.set_lyric_size = set_lyric_size
     ctx.lyric_px = lambda: compact.lyric_px
@@ -699,8 +719,6 @@ def main():
     home.a_pt.set_on(island.passthrough(), None, "可穿透")
     if island.passthrough():
         compact.set_view("pet")
-    island.nav.add_right_button(G.GEAR, "设置", lambda: (island.show_page("settings") if island.expanded else island.expand("settings")))
-
     _tray_icon_file = ROOT / "assets" / "brand" / "lumaisle.ico"
     _tray_icon = QtGui.QIcon(str(_tray_icon_file)) if _tray_icon_file.exists() else QtGui.QIcon(glyph_pixmap(G.APPS, 32, QtGui.QColor("#4f8cff")))
     tray = QtWidgets.QSystemTrayIcon(_tray_icon, app)
@@ -774,7 +792,7 @@ def main():
 
     # ---------------- 启动 ----------------
     island.show()
-    _names = ["media", "audio", "brightness", "radio", "windows", "notify", "weather", "clash",
+    _names = ["media", "audio", "update", "brightness", "radio", "windows", "notify", "weather", "clash",
               "translate", "clipboard", "mailcheck", "learn", "perf", "privacy", "devices",
               "stash", "downloads"]
     if "stock" in island.nav.keys():

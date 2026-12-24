@@ -183,6 +183,13 @@ def bump_patch(version: str) -> str:
 
 def update_version_files(version: str) -> bool:
     changed = False
+    ver = ROOT / "lumaisle" / "core" / "version.py"
+    if ver.exists():
+        text = ver.read_text(encoding="utf-8")
+        new, n = re.subn(r'APP_VERSION\s*=\s*"[^"]+"', f'APP_VERSION = "{version}"', text, count=1)
+        if n == 1 and new != text:
+            ver.write_text(new, encoding="utf-8")
+            changed = True
     gui = PACKAGING / "lumaisle_installer_gui.py"
     text = gui.read_text(encoding="utf-8")
     new, n = re.subn(r'APP_VERSION\s*=\s*"[^"]+"', f'APP_VERSION = "{version}"', text, count=1)
