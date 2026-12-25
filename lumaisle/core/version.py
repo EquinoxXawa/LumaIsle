@@ -2,7 +2,7 @@
 """应用版本与发布仓库信息（单一版本来源）。"""
 from __future__ import annotations
 
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 GITHUB_OWNER = "EquinoxXawa"
 GITHUB_REPO = "LumaIsle"
 RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
