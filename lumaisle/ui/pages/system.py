@@ -155,11 +155,6 @@ class ControlsPage(Page):
         self._refresh_power_mode()
 
     # ---------------- 麦克风 / 电源 ----------------
-    def on_show(self):
-        super().on_show()
-        self._refresh_mic_mute(silent=True)
-        self._refresh_power_mode()
-
     @staticmethod
     def _mic_volume():
         from ctypes import POINTER, cast
@@ -444,6 +439,8 @@ class ControlsPage(Page):
 
     def on_show(self):
         super().on_show()
+        self._refresh_mic_mute(silent=True)
+        self._refresh_power_mode()
         self.ctx.brightness.refresh()
         self.ctx.radio.refresh()
         self._update_kbd()

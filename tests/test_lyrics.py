@@ -50,5 +50,6 @@ class LyricsTests(unittest.TestCase):
                     "lrc": {"lyric": "[00:01]Wrong song"}}
         self.assertIsNone(self.fetch(TRACK, response, []))
 
-    def test_new_timeline_retries_matching(self):
-        self.assertNotEqual(LyricsService.key(dict(TRACK, duration=0)), LyricsService.key(TRACK))
+    def test_timeline_jitter_keeps_same_key(self):
+        # 播放器刚启动时 duration 偶发为 0，不能让同一首歌反复换 key、重新抓取并闪烁。
+        self.assertEqual(LyricsService.key(dict(TRACK, duration=0)), LyricsService.key(TRACK))

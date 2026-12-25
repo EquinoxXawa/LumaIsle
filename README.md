@@ -274,7 +274,7 @@ python .\packaging\build_installer.py --version 1.3.3 --iscc "C:\Program Files (
 .\.venv\Scripts\python.exe .\packaging\release.py --version 1.3.0
 ```
 
-发布资产只有一个：`LumaIsle-<version>-windows-x64.exe`（PySide6 液态玻璃 custom 安装包，内置完整运行环境）。不再上传标准 Inno 安装包或校验文件，也不要把旧资产名加回发布流程。发布凭据从本机 `git credential fill` 读取，不写入仓库。
+发布资产只有两个：`LumaIsle-<version>-windows-x64.exe`（PySide6 液态玻璃 custom 安装包，内置完整运行环境）和 `LumaIsle-<version>-SHA256SUMS.txt`（安装包 SHA-256 校验文件）。不要再上传标准 Inno 安装包或旧资产名。发布凭据从本机 `git credential fill` 读取，不写入仓库。
 
 ---
 

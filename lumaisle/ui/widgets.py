@@ -547,7 +547,7 @@ class Card(QtWidgets.QFrame, Themed):
         p.restore()
         rim = QtGui.QColor(theme.rim_top())
         rim.setAlphaF(clamp(rim.alphaF() * 0.45 * self.alpha, 0.0, 1.0))
-        p.setBrush(Qt.PenStyle.NoBrush)
+        p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
         p.setPen(QtGui.QPen(rim, 1.0))
         p.drawPath(path)
 

@@ -11,9 +11,10 @@ The script:
   2. updates version references in packaging/README,
   3. builds the standard Inno payload (Python 3.12 + uv),
   4. wraps it in the PySide6 custom liquid-glass installer,
-  5. names the single release asset LumaIsle-<version>-windows-x64.exe,
+  5. names the single installer asset LumaIsle-<version>-windows-x64.exe,
+     and writes a matching LumaIsle-<version>-SHA256SUMS.txt checksum file,
   6. commits + pushes main, creates/pushes tag vX.Y.Z,
-  7. creates a public GitHub Release and uploads ONLY that custom installer.
+  7. creates a public GitHub Release and uploads that custom installer + checksum file.
 
 Credentials come from `git credential fill` for github.com; no token is stored.
 """
@@ -121,10 +122,16 @@ def _release_changes(previous_version: str | None) -> str:
 
 def build_release_body(version: str, previous_version: str | None) -> str:
     previous = f"v{previous_version}" if previous_version else "（无）"
-    return RELEASE_BODY.format(
+    body = RELEASE_BODY.format(
         version=version,
         previous=previous,
         changes=_release_changes(previous_version),
+    )
+    return body + (
+        "\n\n### 下载校验\n"
+        f"- 安装包：`LumaIsle-{version}-windows-x64.exe`\n"
+        f"- 校验文件：`LumaIsle-{version}-SHA256SUMS.txt`（包含安装包的 SHA-256）\n"
+        "- 校验示例（PowerShell）：`Get-FileHash .\\LumaIsle-<版本>-windows-x64.exe -Algorithm SHA256`"
     )
 
 
@@ -284,13 +291,26 @@ def upload_asset(upload_url: str, token: str, path: Path) -> None:
     raise RuntimeError(f"upload {path.name} failed: {last}")
 
 
-def copy_installers_release(version: str, release: dict, token: str, custom: Path) -> None:
+def write_checksum_file(version: str, custom: Path) -> Path:
+    """Write SHA256SUMS for release assets in the standard `<hash>  <file>` format."""
+    digest = hashlib.sha256()
+    with custom.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sums = DIST / f"LumaIsle-{version}-SHA256SUMS.txt"
+    sums.write_text(f"{digest.hexdigest()}  {custom.name}\n", encoding="utf-8", newline="\n")
+    print(f"[checksum] {sums.name} {digest.hexdigest()}", flush=True)
+    return sums
+
+
+def copy_installers_release(version: str, release: dict, token: str, assets_to_upload: list[Path]) -> None:
     assets = release.get("assets") or []
     existing = {a["name"] for a in assets}
-    if custom.name in existing:
-        print(f"[release] asset already exists, skipping: {custom.name}")
-        return
-    upload_asset(release["upload_url"], token, custom)
+    for asset in assets_to_upload:
+        if asset.name in existing:
+            print(f"[release] asset already exists, skipping: {asset.name}")
+            continue
+        upload_asset(release["upload_url"], token, asset)
 
 
 def main() -> int:
@@ -323,7 +343,8 @@ def main() -> int:
         standard, custom = build_installers(version)
     if not custom.exists():
         raise FileNotFoundError(custom)
-    print(f"[assets] {custom.name} {custom.stat().st_size} bytes (single release asset)", flush=True)
+    checksum = write_checksum_file(version, custom)
+    print(f"[assets] {custom.name} {custom.stat().st_size} bytes + {checksum.name}", flush=True)
     if not args.skip_push:
         git(["add", "-A"])
         staged = git(["diff", "--cached", "--quiet"], check=False).returncode != 0
@@ -360,7 +381,7 @@ def main() -> int:
             "draft": True,
             "prerelease": False,
         })
-    copy_installers_release(version, release, token, custom)
+    copy_installers_release(version, release, token, [custom, checksum])
     # publish after upload
     if release.get("draft"):
         api("PATCH", f"/repos/{OWNER}/{REPO}/releases/{release['id']}", token, {"draft": False})
