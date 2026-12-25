@@ -38,6 +38,7 @@ class NavBar(QtWidgets.QWidget):
         self._press_pos: QtCore.QPoint | None = None
         self._lp = QtCore.QTimer(self, singleShot=True, interval=LONG_PRESS_MS, timeout=self._long_press)
         self._t = QtCore.QTimer(self, interval=16, timeout=self._tick)
+        self._t.setTimerType(Qt.TimerType.PreciseTimer)
         self._last = time.perf_counter()
         theme.changed.connect(self.update)
 

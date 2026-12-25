@@ -502,12 +502,6 @@ class Island(QtWidgets.QWidget):
             return
         old = self.stack.currentIndex()
         i = self.stack.indexOf(self.page_by_key[key])
-        old_pix = None
-        if i != old and self.expanded and 0 <= old < len(self.pages):
-            try:
-                old_pix = self.pages[old].grab()
-            except Exception:
-                old_pix = None
         self._page_key = key
         if key in keys:
             self.nav.set_current(key)
@@ -515,8 +509,6 @@ class Island(QtWidgets.QWidget):
             if self.expanded:
                 self.pages[old].on_hide()
             self.stack.setCurrentIndex(i)
-            if old_pix is not None and not old_pix.isNull():
-                self._play_page_fade(old_pix)
             # 透明窗口 + 透明页面：强制刷新整块内容区，清掉上一页留下的像素，
             # 避免切换页面/高度变化时出现旧页面残影。
             self.stack.update()
@@ -529,35 +521,6 @@ class Island(QtWidgets.QWidget):
             self.sw.to(w, 440, 0.6)
             self.sh.to(h, 440, 0.6)
         self._kick()
-
-    def _play_page_fade(self, pix):
-        """页面切换的短促交叉淡出，不改变页面布局与命中区域。"""
-        try:
-            old = getattr(self, "_page_fade", None)
-            if old is not None:
-                try:
-                    old.deleteLater()
-                except Exception:
-                    pass
-            lbl = QtWidgets.QLabel(self.stack)
-            lbl.setPixmap(pix)
-            lbl.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            lbl.setGeometry(self.stack.rect())
-            lbl.show()
-            lbl.raise_()
-            eff = QtWidgets.QGraphicsOpacityEffect(lbl)
-            lbl.setGraphicsEffect(eff)
-            eff.setOpacity(1.0)
-            anim = QtCore.QPropertyAnimation(eff, b"opacity", self)
-            anim.setDuration(170)
-            anim.setStartValue(1.0)
-            anim.setEndValue(0.0)
-            anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-            anim.finished.connect(lbl.deleteLater)
-            anim.start(QtCore.QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
-            self._page_fade = lbl
-        except Exception:
-            pass
 
     def show_privacy_notice(self, items: list[dict], duration_ms: int = 5200):
         """短暂复用展开态展示麦克风/摄像头开启提示，然后恢复原页面。"""
@@ -609,6 +572,8 @@ class Island(QtWidgets.QWidget):
         """页面的数据刷新稍后执行，让形变动画先跑起来。"""
         if delay_ms is None:
             delay_ms = int(getattr(pg, "defer_show_ms", 0))
+            # 至少等导航弹簧与形变启动后再做页面数据刷新，避免点击瞬间掉帧。
+            delay_ms = max(40, delay_ms)
         QtCore.QTimer.singleShot(max(0, int(delay_ms)),
                                  lambda: pg.on_show() if self.expanded and self.pages[self.stack.currentIndex()] is pg else None)
 
