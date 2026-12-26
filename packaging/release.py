@@ -103,8 +103,13 @@ def _release_changes(previous_version: str | None) -> str:
     if result.returncode == 0:
         for raw in result.stdout.splitlines():
             subject = raw.strip()
-            if not subject or re.match(r"^release:\s*v\d", subject, re.I):
+            if not subject or re.match(r"^(release:\s*v\d|发布\s*v\d)", subject, re.I):
                 continue
+            if not re.search(r"[\u4e00-\u9fff]", subject):
+                raise RuntimeError(
+                    "GitHub 发布说明必须使用中文提交说明，请把提交信息改为清晰易懂的中文后再发布："
+                    f"{subject}"
+                )
             if subject not in subjects:
                 subjects.append(subject)
     if not subjects:
@@ -116,7 +121,7 @@ def _release_changes(previous_version: str | None) -> str:
             more = f" 等 {len(files)} 个文件" if len(files) > 8 else ""
             subjects.append(f"更新文件：{shown}{more}")
         else:
-            subjects.append("常规维护更新。")
+            subjects.append("本次更新包含功能优化与问题修复。")
     return "\n".join(f"- {s}" for s in subjects)
 
 
@@ -349,7 +354,7 @@ def main() -> int:
         git(["add", "-A"])
         staged = git(["diff", "--cached", "--quiet"], check=False).returncode != 0
         if staged:
-            git(["commit", "-m", f"release: v{version}"])
+            git(["commit", "-m", f"发布 v{version}"])
         retry_git(["push", "origin", "main"])
         # Create the tag, or move it if it exists at an older commit.
         tag_commit = git(["rev-parse", "-q", "--verify", f"refs/tags/v{version}^{{commit}}"], check=False)

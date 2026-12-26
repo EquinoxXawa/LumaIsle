@@ -16,7 +16,7 @@ Whenever LumaIsle code changes and the task calls for publishing an update:
    `LumaIsle-<version>-windows-x64.exe`
 4. Do **not** upload a separate standard Inno installer, any old `LumaIsle-Setup-Custom-*` file, or `SHA256SUMS.txt` as release assets.
 5. The script commits version changes, pushes `main`, creates/pushes tag `v<version>`, creates the GitHub Release, uploads the single asset, and publishes it.
-6. Release notes must directly state what changed since the previous release (the script generates bullets from `git log v<previous>..HEAD`; write clear, specific commit subjects). Do not replace release notes with a generic feature list or marketing copy.
+6. Release notes must directly state what changed since the previous release (the script generates bullets from `git log v<previous>..HEAD`). **All commit subjects used in GitHub updates, release notes and release titles must be written in clear, specific Chinese**; the release script rejects non-Chinese commit subjects. Do not replace release notes with a generic feature list or marketing copy.
 
 ## Other rules
 

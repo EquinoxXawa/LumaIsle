@@ -213,6 +213,21 @@ class MediaService(QtCore.QObject):
                 except Exception:  # noqa: BLE001
                     pass
             if s is None or "cloudmusic" in aid or (ne["playing"] and not smtc_playing):
+                # 网易云接入了 SMTC 时，暂停/播放状态以系统会话为准；
+                # 它的日志可能很久不写 native 播放 state，否则暂停后仍会被当成播放中。
+                if s is not None and "cloudmusic" in aid:
+                    ne = dict(ne)
+                    if not smtc_playing:
+                        prev = self.state
+                        base = float(prev.get("position") or 0.0)
+                        if prev.get("source") == "netease" and prev.get("playing"):
+                            base += max(0.0, time.monotonic() - float(prev.get("stamp") or time.monotonic()))
+                        dur = float(ne.get("duration") or 0.0)
+                        ne["playing"] = False
+                        ne["position"] = min(base, dur) if dur > 0 else base
+                        ne["stamp"] = time.monotonic()
+                    else:
+                        ne["playing"] = True
                 self._session = s if s is not None and "cloudmusic" in aid else None
                 await self._publish_netease(ne)
                 return

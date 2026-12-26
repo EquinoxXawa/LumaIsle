@@ -465,7 +465,7 @@ class CompactView:
 
     def lyric_now(self) -> tuple[int, str, str]:
         """-> (行号, 歌词, 翻译)；没有歌词 / 没在播放时行号为 -1。"""
-        if not self.lyrics or not self.media.get("title"):
+        if not self.playing() or not self.lyrics or not self.media.get("title"):
             return -1, "", ""
         return self.lyrics.at(self.media_pos() + self.lyric_offset_ms / 1000.0)
 
@@ -971,16 +971,21 @@ class CompactView:
         tx = cr.right() + 10
         tw = bx - 10 - tx
         pos = self.media_pos() + self.lyric_offset_ms / 1000.0
-        if self.lyrics and self.media.get("title"):
+        title_text = (self.media.get("title") or "").strip()
+        is_playing = self.playing()
+        if is_playing and self.lyrics and self.media.get("title"):
             idx, line, tr = self.lyrics.at(pos)
         else:
             idx, line, tr = -1, "", ""
-        has_lyrics = bool(self.lyrics and self.lyrics.times)
+        has_lyrics = bool(is_playing and self.lyrics and self.lyrics.times)
         status_text = ""
         preview_mode = False
         next_line = ""
         next_in = None
-        if has_lyrics:
+        if not is_playing:
+            # 暂停 / 已停止：不显示歌词、间奏预告或倒计时，只保留标题。
+            line, tr, status_text = "", "", ""
+        elif has_lyrics:
             if idx < 0:
                 # 歌曲开头、第一句尚未到时：显示前奏倒计时/预告
                 next_line = self.lyrics.lines[0] if self.lyrics.lines else ""
@@ -1005,7 +1010,10 @@ class CompactView:
             preview_mode = True
             line, tr = "", ""
             next_line, next_in = "", None
-        if preview_mode:
+        if not is_playing:
+            disp, show_preview_text = -1, False
+            cur_text = title_text
+        elif preview_mode:
             disp = 10000 + int(idx) if idx >= 0 else 10000
             show_preview_text = bool(next_line and next_in is not None and next_in <= 1.0)
             cur_text = next_line if show_preview_text else ""
