@@ -95,6 +95,10 @@ def retry_git(args: list[str], attempts: int = 6) -> None:
 
 def _release_changes(previous_version: str | None) -> str:
     """Release notes must directly list what changed since the previous release."""
+    subject_zh = {
+        "fix: keep expanded island open when enabling passthrough": "修复开启可穿透时展开的灵动岛意外收起的问题",
+        "chore: license project under Apache-2.0": "开源协议更新：项目切换为 Apache-2.0 许可证",
+    }
     if not previous_version:
         return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
     tag = f"v{previous_version}"
@@ -105,6 +109,8 @@ def _release_changes(previous_version: str | None) -> str:
             subject = raw.strip()
             if not subject or re.match(r"^(release:\s*v\d|发布\s*v\d)", subject, re.I):
                 continue
+            if not re.search(r"[\u4e00-\u9fff]", subject):
+                subject = subject_zh.get(subject, subject)
             if not re.search(r"[\u4e00-\u9fff]", subject):
                 raise RuntimeError(
                     "GitHub 发布说明必须使用中文提交说明，请把提交信息改为清晰易懂的中文后再发布："
