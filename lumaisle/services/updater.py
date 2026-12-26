@@ -228,7 +228,9 @@ class UpdateService(QtCore.QObject):
             return False
         try:
             flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            subprocess.Popen([str(Path(path)), "--update", str(ROOT)], creationflags=flags, close_fds=True)
+            # 新版安装器支持 --silent：由刘海屏设置页内触发后台更新，不弹出独立安装窗口。
+            subprocess.Popen([str(Path(path)), "--update", str(ROOT), "--silent"],
+                             creationflags=flags, close_fds=True)
             return True
         except Exception as exc:  # noqa: BLE001
             self.last_error = str(exc)

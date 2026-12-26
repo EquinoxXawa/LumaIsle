@@ -654,8 +654,8 @@ def main():
         menu.addSeparator()
         menu.addAction("退出 lumaisle").triggered.connect(app.quit)
 
-    def open_settings(*_args):
-        """右键/齿轮/托盘统一入口：全部进入刘海展开面板，不再弹出 QMenu。"""
+    def open_settings(_checked=False, *, tab=None):
+        """齿轮 / 灵动岛右键 / 托盘菜单统一进入刘海展开面板。"""
         island.set_fullscreen_hidden(False)
         island.showNormal()
         island.show()
@@ -663,6 +663,8 @@ def main():
             island.show_page("settings")
         else:
             island.expand("settings")
+        if tab == "更新":
+            settings_page.open_update_tab()
         island.raise_()
 
     def show_menu(_pos=None):
@@ -749,19 +751,33 @@ def main():
 
     def build_tray_menu():
         tmenu.clear()
-        tmenu.addAction("唤醒灵动岛").triggered.connect(foreground_island)
-        tmenu.addAction("展开 / 收起").triggered.connect(lambda: island.toggle())
-        apps_menu = tmenu.addMenu("唤醒应用窗口")
-        apps_menu.aboutToShow.connect(lambda: build_apps_menu(apps_menu))
-        build_menu(tmenu)
+        act = tmenu.addAction("检查更新")
+        act.triggered.connect(check_updates_from_tray)
+        label = "取消点击穿透" if island.passthrough() else "开启点击穿透"
+        act = tmenu.addAction(label)
+        act.triggered.connect(lambda _checked=False: island.set_passthrough(not island.passthrough()))
+        tmenu.addSeparator()
+        tmenu.addAction("打开 LumaIsle 设置").triggered.connect(lambda _checked=False: open_settings())
+        tmenu.addAction("展开 / 收起").triggered.connect(lambda _checked=False: island.toggle())
+        tmenu.addSeparator()
+        tmenu.addAction("退出 LumaIsle").triggered.connect(lambda _checked=False: app.quit())
+
+    def check_updates_from_tray(_checked=False):
+        # 更新设置统一在刘海屏设置面板内展示并执行，不再打开单独窗口。
+        open_settings(tab="更新")
+        settings_page._check_update()
 
     def on_tray_activated(reason):
-        if reason in (QtWidgets.QSystemTrayIcon.ActivationReason.Context,
-                      QtWidgets.QSystemTrayIcon.ActivationReason.DoubleClick):
+        if reason == QtWidgets.QSystemTrayIcon.ActivationReason.Context:
+            return  # 右键由 QSystemTrayIcon 弹出托盘菜单 tmenu
+        if reason == QtWidgets.QSystemTrayIcon.ActivationReason.DoubleClick:
             open_settings()
         elif reason == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
             island.toggle()
 
+    tmenu.aboutToShow.connect(build_tray_menu)
+    build_tray_menu()
+    tray.setContextMenu(tmenu)
     tray.activated.connect(on_tray_activated)
     tray.show()
 

@@ -129,7 +129,7 @@ class SettingsPage(Page):
         self.search.textChanged.connect(self._apply_filter)
 
         self._tabbar = hbox()
-        self._tab_names = ["外观", "收起", "歌词", "隐私", "页面", "高级"]
+        self._tab_names = ["外观", "收起", "歌词", "隐私", "页面", "更新", "高级"]
         for i, name in enumerate(self._tab_names):
             b = PillButton(name, height=28)
             b.clicked.connect(lambda idx=i: self.set_tab(idx))
@@ -141,6 +141,7 @@ class SettingsPage(Page):
         self._stack.addWidget(self._wrap_scroll(self._build_lyrics()))
         self._stack.addWidget(self._wrap_scroll(self._build_privacy()))
         self._stack.addWidget(self._wrap_scroll(self._build_pages()))
+        self._stack.addWidget(self._wrap_scroll(self._build_update()))
         self._stack.addWidget(self._wrap_scroll(self._build_advanced()))
         self.setLayout(vbox(self.search, self._tabbar, self._stack, spacing=8, margins=(4, 2, 4, 2)))
 
@@ -355,34 +356,6 @@ class SettingsPage(Page):
         svc.setLayout(vbox(Label("后台服务状态", 11.5, W.DemiBold), self.lifecycle_status,
                            hbox(None, self.b_retry_services), spacing=6, margins=(12, 8, 10, 8)))
         self._filter_rows.append((svc, "后台服务状态 服务"))
-        self.v_version = Label(f"当前版本 v{APP_VERSION}", 10.5, level=2, num=True)
-        self.update_status = Label("尚未检查更新", 10.5, level=2, wrap=True)
-        self.update_prog = QtWidgets.QProgressBar()
-        self.update_prog.setFixedHeight(4)
-        self.update_prog.setTextVisible(False)
-        self.update_prog.setRange(0, 100)
-        self.update_prog.hide()
-        self.update_prog.setStyleSheet(
-            "QProgressBar{background:rgba(255,255,255,28);border:none;border-radius:2px}"
-            f"QProgressBar::chunk{{background:{theme.qss_color(theme.accent)};border-radius:2px}}")
-        self.b_update_check = self._btn("检查更新", self._check_update)
-        self.b_update_download = self._btn("下载更新", self._download_update)
-        self.b_update_install = self._btn("运行安装包", self._install_update)
-        self.b_update_skip = self._btn("忽略此版本", self._skip_update)
-        for b in (self.b_update_download, self.b_update_install, self.b_update_skip):
-            b.hide()
-        upd = Card(radius=14)
-        upd.setLayout(vbox(
-            hbox(Label("版本与更新", 11.5, W.DemiBold), self.v_version, None, self.b_update_check, spacing=8),
-            self.update_status,
-            self.update_prog,
-            hbox(self.b_update_download, self.b_update_install, self.b_update_skip, None, spacing=8),
-            Label("自动检查仅联网读取版本信息，不会自动下载或安装；安装前由你在安装向导中确认。", 10, level=3, wrap=True),
-            spacing=6, margins=(12, 8, 10, 8)))
-        self._filter_rows.append((upd, "版本 更新 自动更新 安装"))
-        self._toggle_row("update_auto_check", "自动检查更新（不自动下载/安装）",
-                         lambda: bool(cfg.get("update.auto_check", True)),
-                         lambda v: cfg.set("update.auto_check", bool(v)))
         hotkeys = []
         for key, title in (("toggle", "显示/隐藏灵动岛"), ("translate", "翻译剪贴板"),
                            ("clipboard", "打开剪贴板页")):
@@ -395,7 +368,6 @@ class SettingsPage(Page):
         self.b_reset_config = self._btn("恢复默认", self._reset_config)
         rows = [
             svc,
-            upd,
             *hotkeys,
             self._row("导出配置", self._btn("导出…", self._export_config)),
             self._row("导入配置", self._btn("导入…", self._import_config)),
@@ -413,6 +385,46 @@ class SettingsPage(Page):
         w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
         return w
 
+    def _build_update(self):
+        """更新设置全部放在刘海屏内；更新时后台静默安装，不再弹出独立窗口。"""
+        w = QtWidgets.QWidget()
+        self.v_version = Label(f"当前版本 v{APP_VERSION}", 10.5, level=2, num=True)
+        self.update_status = Label("尚未检查更新", 10.5, level=2, wrap=True)
+        self.update_prog = QtWidgets.QProgressBar()
+        self.update_prog.setFixedHeight(4)
+        self.update_prog.setTextVisible(False)
+        self.update_prog.setRange(0, 100)
+        self.update_prog.hide()
+        self.update_prog.setStyleSheet(
+            "QProgressBar{background:rgba(255,255,255,28);border:none;border-radius:2px}"
+            f"QProgressBar::chunk{{background:{theme.qss_color(theme.accent)};border-radius:2px}}")
+        self.b_update_check = self._btn("检查更新", self._check_update)
+        self.b_update_download = self._btn("下载更新", self._download_update)
+        self.b_update_install = self._btn("立即更新", self._install_update)
+        self.b_update_skip = self._btn("忽略此版本", self._skip_update)
+        for b in (self.b_update_download, self.b_update_install, self.b_update_skip):
+            b.hide()
+        upd = Card(radius=14)
+        upd.setLayout(vbox(
+            hbox(Label("版本与更新", 11.5, W.DemiBold), self.v_version, None, self.b_update_check, spacing=8),
+            self.update_status,
+            self.update_prog,
+            hbox(self.b_update_download, self.b_update_install, self.b_update_skip, None, spacing=8),
+            Label("自动检查仅联网读取版本信息，不会自动下载或安装；点击“立即更新”后会在后台静默安装并自动重启，不再弹出独立窗口。", 10, level=3, wrap=True),
+            spacing=6, margins=(12, 8, 10, 8)))
+        self._filter_rows.append((upd, "版本 更新 自动更新 安装"))
+        auto_row = self._toggle_row("update_auto_check", "自动检查更新（不自动下载/安装）",
+                                    lambda: bool(cfg.get("update.auto_check", True)),
+                                    lambda v: cfg.set("update.auto_check", bool(v)))
+        rows = [
+            upd,
+            auto_row,
+            self._row("更新方式", Label("后台静默更新 · 自动重启 LumaIsle · 不弹出独立窗口", 10.5, level=3)),
+            self._row("提示", Label("更新会保留 config.json 与 data 数据目录；可在高级设置中继续管理开机自启。", 10, level=3)),
+        ]
+        w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
+        return w
+
     # ---------------- callbacks ----------------
     def _isl(self):
         return getattr(self.ctx, "island", None)
@@ -424,6 +436,14 @@ class SettingsPage(Page):
             b.set_text(("● " if i == self._tab else "  ") + self._tab_names[i])
         self._apply_filter(self.search.text() if hasattr(self, "search") else "")
         self.refresh()
+
+    def tab_index(self, name: str) -> int:
+        return self._tab_names.index(name) if name in self._tab_names else 0
+
+    def open_update_tab(self, check: bool = False):
+        self.set_tab(self.tab_index("更新"))
+        if check:
+            self._check_update()
 
     def _cycle_theme(self):
         modes = [m for m, _ in THEME_NAMES]
@@ -558,7 +578,7 @@ class SettingsPage(Page):
         if upd is None:
             return
         if upd.install():
-            self.update_status.setText("已打开安装向导，请按向导提示确认安装完成。")
+            self.update_status.setText("正在后台静默更新，LumaIsle 将自动重启…")
 
     def _skip_update(self):
         upd = getattr(self.ctx, "update", None)
@@ -625,7 +645,7 @@ class SettingsPage(Page):
     def _on_update_downloaded(self, path):
         self.update_prog.hide()
         name = Path(str(path)).name
-        self.update_status.setText(f"更新包已下载：{name}。点击“运行安装包”，在安装向导中确认更新。")
+        self.update_status.setText(f"更新包已下载：{name}。点击“立即更新”，将在后台静默安装并自动重启。")
         self.b_update_download.hide()
         self.b_update_skip.hide()
         self.b_update_install.setVisible(True)

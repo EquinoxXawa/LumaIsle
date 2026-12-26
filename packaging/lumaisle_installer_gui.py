@@ -32,6 +32,57 @@ def core_installer() -> Path:
     raise FileNotFoundError(CORE_NAME)
 
 
+def _silent_tasks() -> str:
+    """静默更新时尽量保持用户原来的快捷方式与开机自启选择。"""
+    tasks = []
+    try:
+        if (Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "LumaIsle.lnk").exists():
+            tasks.append("desktopicon")
+    except Exception:
+        pass
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            winreg.QueryValueEx(key, "LumaIsle")
+        tasks.append("autostart")
+    except Exception:
+        pass
+    return ",".join(tasks)
+
+
+def run_silent_update(target_dir: str) -> int:
+    """被刘海屏设置页触发时使用：静默调用安装核心，完成后自动重启 LumaIsle。"""
+    target = Path(target_dir) if target_dir else (
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "LumaIsle")
+    try:
+        core = core_installer()
+    except Exception as exc:  # noqa: BLE001
+        print(f"silent update: missing core: {exc}", file=sys.stderr)
+        return 2
+    args = [
+        str(core), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+        "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", f"/DIR={target}",
+        "/TASKS=" + _silent_tasks(),
+    ]
+    try:
+        rc = subprocess.run(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+    except Exception as exc:  # noqa: BLE001
+        print(f"silent update: failed to start core: {exc}", file=sys.stderr)
+        return 3
+    if rc in (0, 3010):
+        exe = target / "runtime" / "pythonw.exe"
+        script = target / "run.pyw"
+        if exe.exists() and script.exists():
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            try:
+                subprocess.Popen([str(exe), "-B", str(script)], cwd=str(target),
+                                 creationflags=flags, close_fds=True)
+            except Exception:
+                pass
+    return rc
+
+
 def icon_path() -> Path:
     base = resource_dir()
     for p in (base / "assets" / "brand" / "lumaisle.ico",
@@ -297,6 +348,13 @@ class GlassInstaller(QtWidgets.QWidget):
 
 
 def main():
+    if "--silent" in sys.argv[1:]:
+        target = ""
+        if "--update" in sys.argv[1:]:
+            i = sys.argv.index("--update")
+            if i + 1 < len(sys.argv):
+                target = sys.argv[i + 1]
+        sys.exit(run_silent_update(target))
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName("LumaIsle Setup")
     app.setWindowIcon(QtGui.QIcon(str(icon_path())))
