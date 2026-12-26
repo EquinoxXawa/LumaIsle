@@ -1,7 +1,7 @@
 # LumaIsle · 光屿
 
 > 桌面上的第二条状态栏 —— 一款为 Windows 打造的开源液态毛玻璃灵动岛。  
-> Python + PySide6 · Windows 10 / 11 x64 · MIT License
+> Python + PySide6 · Windows 10 / 11 x64 · Apache-2.0 License
 > 作者：[EquinoxX](https://github.com/EquinoxXawa) · 项目地址：[EquinoxXawa/LumaIsle](https://github.com/EquinoxXawa/LumaIsle)
 
 <p align="center">
@@ -233,7 +233,7 @@ LumaIsle/
 ├─ third_party/BrimDeck/       BrimDeck 参考源码（Apache-2.0）
 ├─ scripts/                    模型下载等辅助脚本
 ├─ config.example.json         完整示例配置
-├─ LICENSE                     MIT
+├─ LICENSE                     Apache-2.0
 └─ README.md
 ```
 
@@ -308,8 +308,8 @@ python .\packaging\build_installer.py --version 1.3.6 --iscc "C:\Program Files (
 
 ## 🙏 致谢与许可
 
-- 本项目以 **MIT License** 开源，见 [LICENSE](LICENSE)。
-- 原始项目与灵感来源 **[Wisland](https://github.com/AsamiAkito/wisland)**（MIT），部分版权归其贡献者所有，详见 LICENSE。
+- 本项目以 **Apache License 2.0** 开源，见 [LICENSE](LICENSE)。
+- 原始项目与灵感来源 **[Wisland](https://github.com/AsamiAkito/wisland)**（MIT）；其原始版权与 MIT 声明保留在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - 系统监控、剪贴板、消息与天气等界面的视觉结构参考 **BrimDeck**（Apache-2.0）；参考源码与许可文件位于 `third_party/BrimDeck/`。
 - 实时字幕与单词本流水线移植自 **[YishengTranslator-White](https://github.com/kayson-39/YishengTranslator-White)**（MIT）。
 - 感谢所有开源依赖与贡献者。

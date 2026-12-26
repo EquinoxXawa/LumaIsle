@@ -1,0 +1,29 @@
+LumaIsle
+Copyright 2026 EquinoxX (LumaIsle contributors)
+
+This product is licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Third-party attribution notices:
+
+- Portions of this project are derived from the original Wisland project
+  (https://github.com/AsamiAkito/wisland), Copyright (c) 2026 wisland
+  contributors, licensed under the MIT License. The original MIT license
+  text and copyright notice are reproduced in THIRD_PARTY_NOTICES.md.
+
+- System-monitor, clipboard, notices and weather interface structures are
+  inspired by / ported from BrimDeck (https://github.com/MoFeng2223/BrimDeck),
+  Copyright the BrimDeck contributors, licensed under the Apache License 2.0.
+  Reference source and the upstream license are retained under
+  third_party/BrimDeck/.
+
+- Real-time subtitle and vocabulary-notebook pipeline portions are derived
+  from YishengTranslator-White
+  (https://github.com/kayson-39/YishengTranslator-White), licensed under the
+  MIT License; the license notice is retained at
+  lumaisle/live/LICENSE-YishengTranslator.txt.
+
+- Theme color definitions retain their respective upstream notices in
+  data/brim-themes/*.json.

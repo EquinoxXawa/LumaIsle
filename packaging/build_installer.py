@@ -42,7 +42,7 @@ def prepare_runtime(runtime, embed_zip):
 
 
 def copy_application(payload):
-    sources = [ROOT / file for file in ("run.pyw", "LICENSE", "README.md", "config.example.json",
+    sources = [ROOT / file for file in ("run.pyw", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "README.md", "config.example.json",
                                          "scripts/download_models.py", "lumaisle/live/LICENSE-YishengTranslator.txt")]
     sources.extend((ROOT / "lumaisle").rglob("*.py"))
     for source in sources:

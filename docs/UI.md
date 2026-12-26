@@ -202,7 +202,7 @@ LumaIsle/
 ├─ third_party/BrimDeck/       BrimDeck 参考源码（Apache-2.0）
 ├─ config.example.json         完整示例配置
 ├─ setup.bat / lumaisle.vbs    源码版安装与启动
-└─ LICENSE (MIT)
+└─ LICENSE (Apache-2.0)
 ```
 
 内置主题：`auto`、`light`、`dark`、`rouge`、`sky`。另外应用启动时扫描 `data/brim-themes/*.json` 动态加载 BrimDeck 主题（缺失时使用内置 `brim-dracula` 等）。
