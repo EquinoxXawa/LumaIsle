@@ -1356,11 +1356,13 @@ class Island(QtWidgets.QWidget):
         if on_btn and not self.expanded:
             self._hover_since = None              # 在播放键上停留不展开
             return
-        if inside and self.passthrough():
-            inside = False                        # 可穿透：鼠标视为不在灵动岛上（只响应右键）
+        if inside and self.passthrough() and not self.expanded:
+            # 可穿透：收起态不响应悬停展开（只保留托盘/右键钩子）。
+            # 已展开的页面/歌词保持可见，不能因为开启穿透被立即收起；
+            # 展开态仍按正常鼠标位置体验，移开后按悬停规则收起。
+            inside = False
             self._hover_since = None
-            if not self.expanded:
-                return
+            return
         if inside:
             self._out_since = None
             if not self.expanded and self.expand_mode() != "never":
@@ -1443,8 +1445,6 @@ class Island(QtWidgets.QWidget):
     def set_passthrough(self, on: bool):
         cfg.set("island.passthrough", bool(on))
         self._apply_passthrough()
-        if on and self.expanded and not self.pinned():
-            self.collapse()
         self.passthrough_changed.emit(bool(on))
 
     def _apply_passthrough(self):

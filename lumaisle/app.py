@@ -712,15 +712,10 @@ def main():
 
     def on_pt(on):
         home.a_pt.set_on(on, None, "可穿透")
-        if on:
-            compact.set_view("pet")            # 穿透时直接显示小形象
-            island._kick()
     island.mode_changed.connect(on_mode)
     island.passthrough_changed.connect(on_pt)
     on_mode(island.expand_mode())
     home.a_pt.set_on(island.passthrough(), None, "可穿透")
-    if island.passthrough():
-        compact.set_view("pet")
     _tray_icon_file = ROOT / "assets" / "brand" / "lumaisle.ico"
     _tray_icon = QtGui.QIcon(str(_tray_icon_file)) if _tray_icon_file.exists() else QtGui.QIcon(glyph_pixmap(G.APPS, 32, QtGui.QColor("#4f8cff")))
     tray = QtWidgets.QSystemTrayIcon(_tray_icon, app)
