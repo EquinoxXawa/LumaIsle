@@ -8,7 +8,8 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.config import expand
-from ..theme import G, W, icon_font, ui_font
+from ..theme import G, W, icon_font, theme, ui_font
+from ..widgets import paint_glass
 from .base import Page
 
 BG0 = QtGui.QColor("#0A0B0E")
@@ -43,7 +44,6 @@ class _BrimBase(Page):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         r = QtCore.QRectF(self.rect()).adjusted(4, 4, -4, -4)
-        _rr(p, QtCore.QRectF(r), 22, BG0)
         self._panel = r
         return p
 
@@ -250,23 +250,25 @@ class BrimMessagesPage(_BrimBase):
         w, h = self.width(), self.preferred_height()
         x0, y0 = self._panel.left() + 16, self._panel.top() + 13
         rx = self._panel.right() - 16
+        fg, fg2, fg3 = theme.text(0.95), theme.text2(0.92), theme.text3(0.95)
         # 顶部标签
         tx = x0
         for i, name in enumerate(self._tabs):
-            label = ("● " if i == self._tab else "  ") + name
+            label = name
             tw = QtGui.QFontMetrics(ui_font(10.5, W.DemiBold)).horizontalAdvance(label) + 24
             rr = QtCore.QRectF(tx, y0, tw, 26)
             if i == self._tab:
-                _rr(p, rr, 13, QtGui.QColor("#242A35"))
+                paint_glass(p, rr, 13, alpha=1.0, selected=True)
             p.setFont(ui_font(10.5, W.DemiBold))
-            p.setPen(FG if i == self._tab else FG2)
+            p.setPen(theme.pill_text(1.0) if i == self._tab else fg2)
             p.drawText(rr, QtCore.Qt.AlignmentFlag.AlignCenter, label)
-            tx += tw + 4
+            tx += tw + 6
         # 居中的时间
-        p.setPen(FG2)
+        p.setPen(fg3)
         p.setFont(ui_font(10, num=True))
         p.drawText(QtCore.QRectF(w / 2 - 40, y0, 80, 26), QtCore.Qt.AlignmentFlag.AlignCenter, time.strftime("%H:%M"))
         p.setFont(icon_font(15))
+        p.setPen(fg2)
         p.drawText(QtCore.QRectF(rx - 28, y0, 28, 26), QtCore.Qt.AlignmentFlag.AlignCenter, G.SEARCH)
         p.drawText(QtCore.QRectF(rx - 62, y0, 28, 26), QtCore.Qt.AlignmentFlag.AlignCenter, G.GEAR)
         # 分栏
@@ -277,11 +279,20 @@ class BrimMessagesPage(_BrimBase):
         rw = w - rxx - x0
         hist = self._history()
         latest = hist[0] if hist else None
-        _rr(p, QtCore.QRectF(lx, top, lw, self._panel.bottom() - top - 12), 16, BG1)
+        bottom = self._panel.bottom() - 10
+        # 一整块玻璃内容面板，中间只用柔和渐变分隔，不再放两个实心黑盒子
+        body = QtCore.QRectF(x0 - 4, top - 4, rx - x0 + 8, bottom - top + 4)
+        paint_glass(p, body, 18, alpha=1.0, accent=theme.accent)
+        sep = QtGui.QLinearGradient(rxx - 8, top, rxx - 8, bottom)
+        sep.setColorAt(0.0, QtGui.QColor(255, 255, 255, 0))
+        sep.setColorAt(0.5, QtGui.QColor(255, 255, 255, 46 if theme.dark else 110))
+        sep.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+        p.setPen(QtGui.QPen(QtGui.QBrush(sep), 1.0))
+        p.drawLine(QtCore.QPointF(rxx - 8, top + 6), QtCore.QPointF(rxx - 8, bottom - 6))
         p.setFont(ui_font(10.5, W.DemiBold))
-        p.setPen(FG2)
+        p.setPen(fg2)
         p.drawText(QtCore.QRectF(lx + 16, top + 10, lw - 32, 20), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, "最新消息")
-        p.setPen(FG2)
+        p.setPen(fg3)
         p.setFont(ui_font(9.5))
         p.drawText(QtCore.QRectF(lx + 16, top + 30, lw - 32, 18), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                    "Windows · 系统通知" if not latest else str(latest.get("name") or "系统"))
@@ -293,35 +304,36 @@ class BrimMessagesPage(_BrimBase):
             p.drawText(QtCore.QRectF(lx + 16, top + 56, 38, 38), QtCore.Qt.AlignmentFlag.AlignCenter,
                        {"qq": G.CHAT, "wechat": G.MESSAGE, "mail": G.MAIL}.get(latest.get("kind"), G.BELL))
             p.setFont(ui_font(9))
-            p.setPen(FG2)
+            p.setPen(fg3)
             p.drawText(QtCore.QRectF(lx + 64, top + 54, lw - 80, 18), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                        str(latest.get("name") or "通知"))
             p.setFont(ui_font(14, W.DemiBold))
-            p.setPen(FG)
+            p.setPen(fg)
             fm = QtGui.QFontMetrics(p.font())
             p.drawText(QtCore.QRectF(lx + 64, top + 72, lw - 80, 24), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                        _elide(fm, latest.get("sender") or latest.get("title") or "新消息", lw - 84))
             body = latest.get("text") or latest.get("body") or "打开应用查看完整内容"
             p.setFont(ui_font(10.5))
-            p.setPen(FG2)
+            p.setPen(fg2)
             p.drawText(QtCore.QRectF(lx + 16, top + 112, lw - 32, 58),
                        int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.TextFlag.TextWordWrap), str(body)[:160])
             # 操作按钮
             p.setFont(ui_font(10.5, W.DemiBold))
             btn = QtCore.QRectF(lx + 16, self._panel.bottom() - 42, 94, 26)
-            _rr(p, btn, 13, QtGui.QColor("#2A303B"))
-            p.setPen(FG)
+            paint_glass(p, btn, 13, accent=theme.accent, selected=True)
+            p.setPen(theme.on_fg(0.98))
             p.drawText(btn, QtCore.Qt.AlignmentFlag.AlignCenter, "打开应用")
-            _rr(p, QtCore.QRectF(btn.right() + 8, btn.top(), 78, 26), 13, QtGui.QColor("#1A1E26"))
-            p.setPen(FG2)
-            p.drawText(QtCore.QRectF(btn.right() + 8, btn.top(), 78, 26), QtCore.Qt.AlignmentFlag.AlignCenter, "全部已读")
+            btn2 = QtCore.QRectF(btn.right() + 8, btn.top(), 78, 26)
+            paint_glass(p, btn2, 13)
+            p.setPen(fg2)
+            p.drawText(btn2, QtCore.Qt.AlignmentFlag.AlignCenter, "全部已读")
         else:
-            p.setPen(FG2)
+            p.setPen(fg3)
             p.setFont(ui_font(10.5))
             p.drawText(QtCore.QRectF(lx, top + 60, lw, 80), QtCore.Qt.AlignmentFlag.AlignCenter, "未读消息会出现在这里")
         # 右侧通知列表
         p.setFont(ui_font(10.5, W.DemiBold))
-        p.setPen(FG)
+        p.setPen(fg)
         p.drawText(QtCore.QRectF(rxx, top, rw, 20), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                    f"通知  {len(hist)} 条")
         yy = top + 28
@@ -331,7 +343,7 @@ class BrimMessagesPage(_BrimBase):
             rr = QtCore.QRectF(rxx, yy, rw, 30)
             self._rows_rects.append(rr)
             if n == 0:
-                _rr(p, rr, 8, QtGui.QColor("#1B2029"))
+                paint_glass(p, rr, 10, alpha=0.95, accent=self._c(row.get("kind")), hover=0.3)
             col = self._c(row.get("kind"))
             _rr(p, QtCore.QRectF(rr.left(), rr.top() + 4, 22, 22), 7, col)
             p.setFont(icon_font(10))
@@ -339,18 +351,18 @@ class BrimMessagesPage(_BrimBase):
             p.drawText(QtCore.QRectF(rr.left(), rr.top() + 4, 22, 22), QtCore.Qt.AlignmentFlag.AlignCenter,
                        {"qq": G.CHAT, "wechat": G.MESSAGE, "mail": G.MAIL}.get(row.get("kind"), G.BELL))
             p.setFont(ui_font(10, W.Medium))
-            p.setPen(FG)
+            p.setPen(fg)
             title = str(row.get("sender") or row.get("name") or "通知")
             fm = QtGui.QFontMetrics(p.font())
             p.drawText(QtCore.QRectF(rr.left() + 30, rr.top() + 2, rw - 100, 14),
                        QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft, _elide(fm, title, rw - 104))
             p.setFont(ui_font(9))
-            p.setPen(FG2)
+            p.setPen(fg2)
             p.drawText(QtCore.QRectF(rr.left() + 30, rr.top() + 15, rw - 100, 13),
                        QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
                        _elide(QtGui.QFontMetrics(p.font()), row.get("text") or row.get("name") or "新消息", rw - 104))
             p.setFont(ui_font(8.5, num=True))
-            p.setPen(FG2)
+            p.setPen(fg3)
             p.drawText(QtCore.QRectF(rr.right() - 58, rr.top() + 2, 54, 14),
                        QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
                        time.strftime("%H:%M", time.localtime(row.get("time", 0))))
@@ -362,13 +374,13 @@ class BrimMessagesPage(_BrimBase):
         x0, y0 = self._panel.left() + 16, self._panel.top() + 13
         tx = x0
         for i, name in enumerate(self._tabs):
-            label = ("● " if i == self._tab else "  ") + name
+            label = name
             tw = QtGui.QFontMetrics(ui_font(10.5, W.DemiBold)).horizontalAdvance(label) + 24
             if QtCore.QRectF(tx, y0, tw, 26).contains(pos):
                 self._tab = i
                 self.update()
                 return
-            tx += tw + 4
+            tx += tw + 6
         # 打开应用 / 全部已读
         if self._panel.bottom() - 46 <= pos.y() <= self._panel.bottom() - 12:
             hist = self._history()

@@ -210,6 +210,47 @@ class _Veil(QtWidgets.QWidget):
         p.end()
 
 
+class _PageFade(QtWidgets.QWidget):
+    """页面切换的轻量交叉淡出层：只绘制上一页快照，不创建额外特效链路。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pix: QtGui.QPixmap | None = None
+        self.t = 1.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.hide()
+
+    def play(self, pix: QtGui.QPixmap | None, geometry: QtCore.QRect):
+        if pix is None or pix.isNull():
+            self.hide()
+            return
+        self.pix = pix
+        self.t = 0.0
+        self.setGeometry(geometry)
+        self.show()
+        self.raise_()
+        self.update()
+
+    def advance(self, t: float):
+        self.t = max(0.0, min(1.0, t))
+        if self.t >= 1.0:
+            self.hide()
+            return
+        self.update()
+
+    def paintEvent(self, e):
+        if self.pix is None or self.pix.isNull() or self.t >= 1.0:
+            return
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        fade = 1.0 - self.t
+        p.setOpacity(fade * fade * 0.72)
+        p.drawPixmap(0, -round(3.0 * self.t), self.pix)
+        p.end()
+
+
 class Island(QtWidgets.QWidget):
     expanded_changed = QtCore.Signal(bool)
     hotkey = QtCore.Signal(str)
@@ -304,6 +345,9 @@ class Island(QtWidgets.QWidget):
         for pg in pages:
             self.stack.addWidget(pg)
             pg.island = self
+        self._page_fade = _PageFade(self.content)
+        self._page_t = 1.0
+        self._page_snap: tuple[int, QtGui.QPixmap | None] = (-1, None)
         lay = QtWidgets.QVBoxLayout(self.content)
         lay.setSpacing(8)
         self._content_lay = lay
@@ -444,9 +488,9 @@ class Island(QtWidgets.QWidget):
             self.compact_a.snap(0)
             self.poke.snap(0.0)                       # 展开时清掉按压形变
             w, h = self.target_size()
-            # 更明显的液态回弹：稍微降低阻尼，让刘海/胶囊展开有 BrimDeck 那样的过冲回稳。
-            self.sw.to(w, 460, 0.52)
-            self.sh.to(h, 460, 0.52)
+            # 展开用临界阻尼：顺滑长到位，不再来回过冲/颤抖。
+            self.sw.to(w, 520, 1.0)
+            self.sh.to(h, 520, 1.0)
             # 内容从展开第 1 帧就显示：_update_geometry 会按当前液体形状实时裁剪内容区，
             # 这样形状长大的同时内容就被逐步揭示，不再等弹簧停下来才出现。
             self.content_a.snap(1.0)
@@ -458,6 +502,7 @@ class Island(QtWidgets.QWidget):
                 self._apply_passthrough()
             self._defer_show(self.pages[self.stack.currentIndex()])
             self.expanded_changed.emit(True)
+            QtCore.QTimer.singleShot(520, lambda idx=self.stack.currentIndex(): self._cache_page_snapshot(idx))
         self._kick()
 
     def collapse(self):
@@ -506,21 +551,46 @@ class Island(QtWidgets.QWidget):
         if key in keys:
             self.nav.set_current(key)
         if i != old:
+            snap = None
+            if self.expanded and self.isVisible():
+                if self._page_snap[0] == old and self._page_snap[1] is not None:
+                    snap = self._page_snap[1]
+                else:
+                    try:
+                        snap = self.stack.currentWidget().grab()
+                    except Exception:
+                        snap = None
             if self.expanded:
                 self.pages[old].on_hide()
             self.stack.setCurrentIndex(i)
+            self._page_snap = (i, None)
+            if snap is not None and self.expanded:
+                self._page_t = 0.0
+                self._page_fade.play(snap, self.stack.geometry())
             # 透明窗口 + 透明页面：强制刷新整块内容区，清掉上一页留下的像素，
             # 避免切换页面/高度变化时出现旧页面残影。
             self.stack.update()
-            self.content.update()
             self.update()
             if self.expanded:
                 self._defer_show(self.pages[i])
+                # 动画落定前不抓帧，等页面稳定后再缓存，下一次点击切换就不用同步 grab 卡一下
+                QtCore.QTimer.singleShot(420, lambda idx=i: self._cache_page_snapshot(idx))
         if self.expanded:
             w, h = self.target_size()
-            self.sw.to(w, 440, 0.6)
-            self.sh.to(h, 440, 0.6)
+            self.sw.to(w, 500, 0.98)
+            self.sh.to(h, 500, 0.98)
         self._kick()
+
+    def _cache_page_snapshot(self, idx: int):
+        """页面稳定后缓存快照，供下一次切页淡出复用（避免点击时同步 grab 造成掉帧）。"""
+        try:
+            if not self.expanded or self.stack.currentIndex() != idx or self._page_t < 1.0:
+                return
+            pix = self.stack.currentWidget().grab()
+            if not pix.isNull():
+                self._page_snap = (idx, pix)
+        except Exception:
+            pass
 
     def show_privacy_notice(self, items: list[dict], duration_ms: int = 5200):
         """短暂复用展开态展示麦克风/摄像头开启提示，然后恢复原页面。"""
@@ -572,8 +642,8 @@ class Island(QtWidgets.QWidget):
         """页面的数据刷新稍后执行，让形变动画先跑起来。"""
         if delay_ms is None:
             delay_ms = int(getattr(pg, "defer_show_ms", 0))
-            # 至少等导航弹簧与形变启动后再做页面数据刷新，避免点击瞬间掉帧。
-            delay_ms = max(40, delay_ms)
+            # 页面数据刷新放到切换动画中后段，避免点击瞬间与形变抢同一帧。
+            delay_ms = max(140, delay_ms)
         QtCore.QTimer.singleShot(max(0, int(delay_ms)),
                                  lambda: pg.on_show() if self.expanded and self.pages[self.stack.currentIndex()] is pg else None)
 
@@ -581,7 +651,7 @@ class Island(QtWidgets.QWidget):
         """页面内容高度变化时由页面调用。"""
         if self.expanded:
             w, h = self.target_size()
-            self.sh.to(h, 440, 0.62)
+            self.sh.to(h, 480, 1.0)
             self._kick()
 
     def activity(self, act: dict, duration: float = 2.4):
@@ -743,6 +813,8 @@ class Island(QtWidgets.QWidget):
         for s in (self.sw, self.sh, self.content_a, self.compact_a, self.neck_s):
             if not s.rest:
                 return True
+        if getattr(self, "_page_t", 1.0) < 1.0:
+            return True
         if not self.expanded and not self._fs_hidden and not self.edge_strip:
             return True                  # 收起态：常态动画（圆角呼吸 + 边缘流光）持续运行
         return False
@@ -770,8 +842,8 @@ class Island(QtWidgets.QWidget):
             cw, ch = self.target_size()
             if abs(self.sw.target - cw) > 0.5 or abs(self.sh.target - ch) > 0.5:
                 if self.content_a.x < 0.12:
-                    self.sw.to(cw, 460, 0.64)
-                    self.sh.to(ch, 460, 0.64)
+                    self.sw.to(cw, 480, 0.95)
+                    self.sh.to(ch, 480, 0.95)
                     if self.compact_a.target < 1:
                         self.compact_a.to(1, 420, 1.0)
         else:
@@ -792,6 +864,16 @@ class Island(QtWidgets.QWidget):
         for s in (self.sw, self.sh, self.fx, self.fy, self.along, self.gap, self.neck_s,
                   self.content_a, self.compact_a, self.poke):
             s.step(dt)
+        if getattr(self, "_page_t", 1.0) < 1.0:
+            self._page_t = min(1.0, self._page_t + dt / 0.19)
+            try:
+                self._page_fade.setGeometry(self.stack.geometry())
+                self._page_fade.advance(self._page_t)
+                if self._page_t >= 1.0:
+                    idx = self.stack.currentIndex()
+                    QtCore.QTimer.singleShot(90, lambda idx=idx: self._cache_page_snapshot(idx))
+            except Exception:
+                self._page_t = 1.0
         if abs(self.poke.x) > 0.01 or self.poke.target:
             if self._poke_sm.isNull():
                 self._poke_sm = QtCore.QPointF(self._poke_pt)
@@ -957,7 +1039,9 @@ class Island(QtWidgets.QWidget):
         fillet = FILLET
         if self.mode == "anchored" and not self.expanded:
             fillet *= 1.0 + 0.07 * math.sin(t_now * 1.7)            # 常态：圆角轻微"呼吸"
-        fillet += min(12.0, (abs(self.sw.v) + abs(self.sh.v)) * 0.012)   # 形变越快，液面拉得越开
+        if not self.expanded:
+            # 收起态保留很轻的速度形变；展开过程不再由速度拉扯边缘，避免“得瑟/颤抖”
+            fillet += min(1.6, (abs(self.sw.v) + abs(self.sh.v)) * 0.0025)
 
         path = QtGui.QPainterPath()
         neck = None

@@ -22,6 +22,50 @@ def painter(w: QtWidgets.QWidget) -> QtGui.QPainter:
     return p
 
 
+def paint_glass(p: QtGui.QPainter, r: QtCore.QRectF, rad: float = 14.0, alpha: float = 1.0,
+                accent: QtGui.QColor | None = None, hover: float = 0.0, selected: bool = False):
+    """统一液态玻璃面板：半透明主题染色 + 顶部高光 + 柔光描边。"""
+    r = QtCore.QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5)
+    path = QtGui.QPainterPath()
+    path.addRoundedRect(r, rad, rad)
+    dark = bool(getattr(theme, "dark", True))
+    acc = QtGui.QColor(accent or theme.accent)
+    alpha = max(0.0, min(1.0, float(alpha)))
+    # 基础玻璃底：深色偏白雾，浅色偏亮白；带一点主题强调色
+    # 深色下保留足够白雾提高文字可读性，同时仍能透出桌面/壁纸色彩
+    base_a = (38 if dark else 118) * alpha + 26 * hover
+    if selected:
+        base_a += 22
+    base = QtGui.QColor(255, 255, 255, int(max(0, min(220, base_a))))
+    tint = QtGui.QColor(acc)
+    tint.setAlpha(int(max(16, min(95, (30 + 18 * hover + (24 if selected else 0)) * alpha))))
+    # 先叠主题染色，再叠白雾，得到透气的彩色玻璃
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.fillPath(path, tint)
+    p.fillPath(path, base)
+    g = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
+    g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((46 if dark else 150) * alpha)))
+    g.setColorAt(0.42, QtGui.QColor(255, 255, 255, int((8 if dark else 40) * alpha)))
+    g.setColorAt(1.0, QtGui.QColor(acc.red(), acc.green(), acc.blue(), int(30 * alpha)))
+    p.fillPath(path, QtGui.QBrush(g))
+    # 顶部细高光
+    p.save()
+    p.setClipPath(path)
+    hl = QtGui.QLinearGradient(r.left(), r.top(), r.left(), r.top() + min(26.0, r.height() / 2))
+    hl.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((110 if selected else 82) * alpha)))
+    hl.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+    p.fillRect(QtCore.QRectF(r.left(), r.top(), r.width(), min(26.0, r.height() / 2)), QtGui.QBrush(hl))
+    p.restore()
+    # 柔光边框
+    border = QtGui.QColor(acc if selected else QtGui.QColor(255, 255, 255))
+    border.setAlpha(int((135 if selected else (76 if dark else 125)) * alpha + 30 * hover))
+    p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    p.setPen(QtGui.QPen(border, 1.25 if selected else 1.0))
+    p.drawPath(path)
+    p.restore()
+
+
 class Themed:
     """混入：主题切换时自动重绘。"""
     def _hook_theme(self):
@@ -42,8 +86,8 @@ class Hoverable(QtWidgets.QWidget, Themed):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hover = Spring(0, 420, 1.0, 0.01)
-        self._press = Spring(0, 600, 0.7, 0.01)
+        self._hover = Spring(0, 520, 1.0, 0.01)
+        self._press = Spring(0, 680, 0.95, 0.01)
         self._timer = QtCore.QTimer(self, interval=16, timeout=self._tick)
         self._last = time.perf_counter()
         self._hook_theme()
@@ -162,6 +206,12 @@ class PillButton(Hoverable):
         self._fit()
         self.update()
 
+    def set_primary(self, on: bool):
+        on = bool(on)
+        if on != self.primary:
+            self.primary = on
+            self.update()
+
     def paintEvent(self, e):
         p = painter(self)
         r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
@@ -169,11 +219,34 @@ class PillButton(Hoverable):
         p.translate(r.center())
         p.scale(s, s)
         p.translate(-r.center())
-        bg = theme.fill() if self.primary else theme.card(1.0 + 0.6 * self._hover.x)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(bg)
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        fg = QtGui.QColor(20, 20, 24) if self.primary else theme.text(0.92)
+        rad = r.height() / 2
+        if self.primary:
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(r, rad, rad)
+            acc = theme.accent
+            g = QtGui.QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0.0, QtGui.QColor(acc).lighter(126))
+            g.setColorAt(0.55, acc)
+            g.setColorAt(1.0, QtGui.QColor(acc).darker(112))
+            p.fillPath(path, QtGui.QBrush(g))
+            g2 = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
+            g2.setColorAt(0.0, QtGui.QColor(255, 255, 255, 95))
+            g2.setColorAt(0.5, QtGui.QColor(255, 255, 255, 18))
+            g2.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
+            p.fillPath(path, QtGui.QBrush(g2))
+            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 75), 1.0))
+            p.drawPath(path)
+            fg = theme.on_fg(0.98)
+        else:
+            paint_glass(p, r, rad, alpha=0.95, hover=self._hover.x)
+            if self._hover.x > 0.02:
+                # 悬停时柔和提亮，不打断布局
+                hl = QtGui.QColor(255, 255, 255, int(18 * self._hover.x))
+                p.setPen(QtCore.Qt.PenStyle.NoPen)
+                p.setBrush(hl)
+                p.drawRoundedRect(r, rad, rad)
+            fg = theme.text(0.92)
         p.setPen(fg)
         x = r.x() + 13
         if self.glyph:
@@ -427,7 +500,7 @@ class Segmented(QtWidgets.QWidget, Themed):
         super().__init__(parent)
         self.items = items
         self.index = 0
-        self.pos_ = Spring(0, 520, 0.72, 0.002)
+        self.pos_ = Spring(0, 620, 0.98, 0.002)
         self.setFixedHeight(height)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         fm = QtGui.QFontMetrics(ui_font(12, W.Medium))
@@ -531,25 +604,9 @@ class Card(QtWidgets.QFrame, Themed):
 
     def paintEvent(self, e):
         p = painter(self)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.card(self.alpha))
         r = QtCore.QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
-        path = QtGui.QPainterPath()
-        path.addRoundedRect(r, self.radius, self.radius)
-        p.drawPath(path)
-        # 玻璃质感：顶部高光 + 柔和内描边
-        p.save()
-        p.setClipPath(path)
-        g = QtGui.QLinearGradient(r.topLeft(), QtCore.QPointF(r.left(), r.top() + min(46.0, r.height())))
-        g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int(16 * self.alpha)))
-        g.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
-        p.fillRect(r, QtGui.QBrush(g))
-        p.restore()
-        rim = QtGui.QColor(theme.rim_top())
-        rim.setAlphaF(clamp(rim.alphaF() * 0.45 * self.alpha, 0.0, 1.0))
-        p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-        p.setPen(QtGui.QPen(rim, 1.0))
-        p.drawPath(path)
+        paint_glass(p, r, self.radius, alpha=self.alpha)
+        p.end()
 
 
 class ScrollArea(QtWidgets.QScrollArea):
@@ -652,7 +709,7 @@ class LineEdit(QtWidgets.QLineEdit):
 
     def _style(self):
         self.setStyleSheet(
-            f"QLineEdit{{background:{theme.qss_color(theme.card())};border:none;border-radius:16px;"
+            f"QLineEdit{{background:{theme.qss_color(theme.card(1.15))};border:1px solid {theme.qss_color(theme.rim_top())};border-radius:16px;"
             f"padding:0 14px;color:{theme.qss_color(theme.text())};"
             f"selection-background-color:rgba(79,140,255,120)}}")
         pal = self.palette()

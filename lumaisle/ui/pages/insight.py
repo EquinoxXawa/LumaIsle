@@ -10,7 +10,7 @@ from ...core.bg import run_bg
 from ...core.config import expand
 from ...services.privacy import friendly_app
 from ..theme import G, W, theme, ui_font
-from ..widgets import Card, Label, PillButton, hbox, vbox
+from ..widgets import Card, Label, PillButton, hbox, paint_glass, vbox
 from .base import Page
 from .system import PerfPage, fmt_bytes
 
@@ -31,7 +31,7 @@ class ProxyPage(Page):
         self.extra = Label("TUN -- · 系统代理 -- · 模式 --", 11, level=3)
         self.btn_sys = PillButton("系统代理", height=28)
         self.btn_tun = PillButton("TUN", height=28)
-        self.btn_open = PillButton("打开 Clash", G.GLOBE, height=28)
+        self.btn_open = PillButton("打开 Clash", G.GLOBE, height=28, primary=True)
         self.btn_sys.clicked.connect(lambda: ctx.clash.set_sysproxy(not self._d.get("sysproxy")))
         self.btn_tun.clicked.connect(lambda: ctx.clash.set_tun(not self._d.get("tun")))
         self.btn_open.clicked.connect(lambda: ctx.clash.open_app())
@@ -64,6 +64,8 @@ class ProxyPage(Page):
             self.extra.setText(f"TUN {'开' if d.get('tun') else '关'} · 系统代理 {'开' if d.get('sysproxy') else '关'} · {mode}")
             self.btn_sys.set_text("系统代理 开" if d.get("sysproxy") else "系统代理 关")
             self.btn_tun.set_text("TUN 开" if d.get("tun") else "TUN 关")
+            self.btn_sys.set_primary(bool(d.get("sysproxy")))
+            self.btn_tun.set_primary(bool(d.get("tun")))
         else:
             self.status.setText("○ 代理服务未运行")
             self.sub.setText(str(d.get("error") or "启动 Clash Verge 后自动连接"))
@@ -161,9 +163,8 @@ class SystemPage(Page):
     # ---------------- paint helpers ----------------
     @staticmethod
     def _card(p, r, title, color):
+        paint_glass(p, r, 15, alpha=1.0, accent=QtGui.QColor(color))
         p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(theme.card(1.0))
-        p.drawRoundedRect(r, 14, 14)
         p.setBrush(QtGui.QColor(color))
         p.drawRoundedRect(QtCore.QRectF(r.left() + 10, r.top() + 11, 3, 12), 1.5, 1.5)
         p.setFont(ui_font(10.5, W.Medium))

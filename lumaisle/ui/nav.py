@@ -73,8 +73,8 @@ class NavBar(QtWidgets.QWidget):
         self.index = keys.index(current) if current in keys else 0
         fm = QtGui.QFontMetrics(self.font_)
         self.full_w = [ICON_W + fm.horizontalAdvance(label) + 46 for _, _, label in items]
-        self.w = [Spring(ICON_W, 260, 0.56, 0.05) for _ in items]
-        self.hover = [Spring(0, 400, 1.0, 0.01) for _ in items]
+        self.w = [Spring(ICON_W, 560, 0.98, 0.05) for _ in items]
+        self.hover = [Spring(0, 560, 1.0, 0.01) for _ in items]
         self.w[self.index].snap(self.full_w[self.index])
         self._hover_i = -1
         self.update()
@@ -88,7 +88,7 @@ class NavBar(QtWidgets.QWidget):
             return
         self.index = i
         for j, s in enumerate(self.w):
-            s.to(self.full_w[j] if j == i else ICON_W)
+            s.to(self.full_w[j] if j == i else ICON_W, 560, 0.98)
         self._kick()
         if emit:
             self.changed.emit(key)
@@ -198,9 +198,9 @@ class NavBar(QtWidgets.QWidget):
         i = self._hit(e.position())
         if i != self._hover_i:
             if self._hover_i >= 0:
-                self.hover[self._hover_i].to(0)
+                self.hover[self._hover_i].to(0, 560, 1.0)
             if i >= 0:
-                self.hover[i].to(1)
+                self.hover[i].to(1, 560, 1.0)
             self._hover_i = i
             self.setCursor(Qt.CursorShape.PointingHandCursor if i >= 0 else Qt.CursorShape.ArrowCursor)
             self._kick()
@@ -211,7 +211,7 @@ class NavBar(QtWidgets.QWidget):
 
     def leaveEvent(self, e):
         if self._hover_i >= 0:
-            self.hover[self._hover_i].to(0)
+            self.hover[self._hover_i].to(0, 560, 1.0)
             self._hover_i = -1
             self._kick()
 

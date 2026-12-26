@@ -144,12 +144,14 @@ class SettingsPage(Page):
         self._stack.addWidget(self._wrap_scroll(self._build_update()))
         self._stack.addWidget(self._wrap_scroll(self._build_advanced()))
         self.setLayout(vbox(self.search, self._tabbar, self._stack, spacing=8, margins=(4, 2, 4, 2)))
+        for i, b in enumerate(self._tab_buttons):
+            b.set_primary(i == 0)
 
     # ---------------- helpers ----------------
     def _row(self, title: str, right: QtWidgets.QWidget):
-        card = Card(radius=14)
+        card = Card(radius=16)
         card.setLayout(hbox(Label(title, 11.5, W.DemiBold), None, right,
-                            spacing=8, margins=(12, 4, 10, 4)))
+                            spacing=8, margins=(14, 6, 12, 6)))
         self._filter_rows.append((card, title))
         return card
 
@@ -433,7 +435,7 @@ class SettingsPage(Page):
         self._tab = max(0, min(len(self._tab_names) - 1, int(idx)))
         self._stack.setCurrentIndex(self._tab)
         for i, b in enumerate(self._tab_buttons):
-            b.set_text(("● " if i == self._tab else "  ") + self._tab_names[i])
+            b.set_primary(i == self._tab)
         self._apply_filter(self.search.text() if hasattr(self, "search") else "")
         self.refresh()
 
