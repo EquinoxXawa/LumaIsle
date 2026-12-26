@@ -257,7 +257,7 @@ LumaIsle/
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 # 构建 Windows 安装包（需要 Python 3.12 x64、uv、Inno Setup 6）
-python .\packaging\build_installer.py --version 1.3.5 --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --output .\dist
+python .\packaging\build_installer.py --version 1.3.6 --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --output .\dist
 ```
 
 自定义安装向导外壳位于 `packaging/`，构建产物输出到 `dist/`（已被 `.gitignore` 忽略）。
