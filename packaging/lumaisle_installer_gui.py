@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-APP_VERSION = "1.5.2-hotfix"
+APP_VERSION = "1.6.0"
 CORE_NAME = f"lumaisle-{APP_VERSION}-windows-x64-setup.exe"
 
 

@@ -111,6 +111,7 @@ def _release_changes(previous_version: str | None) -> str:
         "fix: weather direct fallback and richer idle clock": "修复系统代理残留时天气无法连接的问题，并补全收起态日期与天气显示",
         "fix: keep proxy detection running silently in background": "修复收起时无法检测代理状态的问题，代理检测改为后台静默运行",
         "fix: show complete release notes and about content": "修复更新界面与关于界面内容显示不全的问题，完整展示 Release 说明与作者信息",
+        "hotfix: v1.5.2-hotfix.1": "修复热更新版本兼容性与旧热更新覆盖层问题，新增版本后缀兼容匹配",
     }
     if not previous_version:
         return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
