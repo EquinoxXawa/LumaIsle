@@ -275,7 +275,10 @@ def main():
         ("mailcheck", ctx.mailcheck, True, "core"), ("learn", ctx.learn, True, "core"),
         ("privacy", ctx.privacy, True, "privacy"), ("stash", ctx.stash, True, "core"),
         ("downloads", ctx.downloads, True, "core"),
-        ("weather", ctx.weather, False, "background"), ("clash", ctx.clash, False, "background"),
+        ("weather", ctx.weather, False, "background"),
+        # 代理检测必须常驻后台静默轮询：收起/隐藏时也要感知代理启用/关闭并发出提示，
+        # 不能随非核心服务一起被生命周期暂停。
+        ("clash", ctx.clash, True, "background"),
         ("perf", ctx.perf, False, "background"), ("devices", ctx.devices, False, "background"),
         ("stocks", ctx.stocks, False, "background"),
     ):
