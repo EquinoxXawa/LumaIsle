@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +38,7 @@ class AgentWatchService(QtCore.QObject):
     changed = QtCore.Signal(list)
     attention = QtCore.Signal(dict)
     finished = QtCore.Signal(dict)
+    _scan_result = QtCore.Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -51,6 +53,9 @@ class AgentWatchService(QtCore.QObject):
         self.tools: list[str] = []
         self.providers: dict[str, int] = {}
         self._ext_known: dict[str, str] = {}
+        self._worker_mode = False
+        self._outbox: list[tuple[str, dict]] = []
+        self._scan_result.connect(self._apply_scan)
 
     def start(self):
         if not cfg.get("agents.enabled", True):
@@ -256,41 +261,89 @@ class AgentWatchService(QtCore.QObject):
                     self._notified.pop(row["sid"], None)
                 if (prev_open and not row["turn_open"] and row["last_turn"] >= prev_turn) or (
                         row["last_turn"] > prev_turn and not row["turn_open"] and row["last_turn"] > 0):
-                    self.finished.emit(dict(row))
+                    self._emit_or_queue("finished", row)
                 self._known[row["sid"]] = (row["last_turn"], row["turn_open"])
         return extracted
 
+    def _emit_or_queue(self, kind: str, row: dict):
+        if self._worker_mode:
+            self._outbox.append((kind, dict(row)))
+        elif kind == "finished":
+            self.finished.emit(dict(row))
+        else:
+            self.attention.emit(dict(row))
+
+    def _compute(self):
+        """在后台线程完成磁盘 / 进程扫描，不碰任何界面对象。"""
+        self._discover_tools()
+        dsh = self._dsh_rows()
+        codex = self._codex_rows()
+        claude = self._claude_rows()
+        for r in codex + claude:
+            prev = self._ext_known.get(r["sid"])
+            if prev == "working" and r["status"] == "done":
+                self._emit_or_queue("finished", r)
+            self._ext_known[r["sid"]] = r["status"]
+        self.providers = {"DSH": len(dsh), "Codex": len(codex), "Claude Code": len(claude)}
+        order = {"need": 0, "working": 1, "done": 2, "idle": 3}
+        selected = []
+        for rows in (dsh, codex, claude):
+            rows.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
+            selected.extend(rows[:4])
+        selected.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
+        return self.tools, self.providers, selected[:12], list(self._outbox)
+
+    def _apply_scan(self, result):
+        tools, providers, tasks, outbox = result
+        self.tools = list(tools or [])
+        self.providers = dict(providers or {})
+        self._emit_tasks(list(tasks or []))
+        for kind, row in outbox or []:
+            try:
+                if kind == "finished":
+                    self.finished.emit(dict(row))
+                else:
+                    self.attention.emit(dict(row))
+            except Exception:  # noqa: BLE001
+                pass
+        self._busy = False
+
+    def _scan_thread(self):
+        try:
+            self._worker_mode = True
+            self._outbox = []
+            result = self._compute()
+        except Exception:  # noqa: BLE001
+            result = (self.tools, self.providers, [], [])
+        finally:
+            self._worker_mode = False
+        self._scan_result.emit(result)
+
     def scan(self):
+        """非阻塞扫描：磁盘 / psutil 读取放到后台线程，结果回到主线程更新界面。"""
         if self._busy or not cfg.get("agents.enabled", True):
             return
         self._busy = True
+        threading.Thread(target=self._scan_thread, name="lumaisle-agent-scan", daemon=True).start()
+
+    def scan_sync(self):
+        """同步扫描（测试 / 命令行用）。"""
+        if self._busy or not cfg.get("agents.enabled", True):
+            return
+        self._busy = True
+        self._worker_mode = False
         try:
-            self._discover_tools()
-            dsh = self._dsh_rows()
-            codex = self._codex_rows()
-            claude = self._claude_rows()
-            for r in codex + claude:
-                prev = self._ext_known.get(r["sid"])
-                if prev == "working" and r["status"] == "done":
-                    self.finished.emit(dict(r))
-                self._ext_known[r["sid"]] = r["status"]
-            self.providers = {"DSH": len(dsh), "Codex": len(codex), "Claude Code": len(claude)}
-            order = {"need": 0, "working": 1, "done": 2, "idle": 3}
-            selected = []
-            for rows in (dsh, codex, claude):
-                rows.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
-                selected.extend(rows[:4])
-            selected.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
-            self._emit_tasks(selected[:12])
+            result = self._compute()
         finally:
             self._busy = False
+        self._apply_scan(result)
 
     def _notify_need(self, row: dict):
         fp = f"{row['pending']}:{row['task'][:80]}"
         if self._notified.get(row["sid"]) == fp:
             return
         self._notified[row["sid"]] = fp
-        self.attention.emit(dict(row))
+        self._emit_or_queue("attention", row)
 
     def _emit_tasks(self, items: list[dict]):
         sig = "|".join(f"{i['sid']}:{i['status']}:{i['pending']}:{i['task'][:40]}" for i in items)

@@ -22,8 +22,13 @@ class AgentPage(Page):
 
     def on_show(self):
         super().on_show()
+        # 先让页面完成首帧绘制，再触发后台扫描，避免打开瞬间卡顿
+        QtCore.QTimer.singleShot(220, self._request_scan)
+
+    def _request_scan(self):
         try:
-            self.ctx.agents.scan()
+            if self.ctx is not None and getattr(self.ctx, "agents", None) is not None:
+                self.ctx.agents.scan()
         except Exception:  # noqa: BLE001
             pass
 
