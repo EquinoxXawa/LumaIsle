@@ -105,6 +105,11 @@ def _release_changes(previous_version: str | None) -> str:
         "feat: flat glass settings rows and underline navigation": "设置页改为无卡片分组列表，顶栏改用极简下划线导航",
         "fix: stabilize top navigation icon spacing": "修复顶栏图标间距不一致、切换叠加与瞬间跳跃的问题",
         "fix: replace nav hover circle with animated underline": "顶栏悬停实心圆改为平滑渐显的主题色细线",
+        "fix: enforce topmost z-order with native watchdog": "增强置顶层级守护，避免灵动岛被全屏应用或其他置顶窗口遮挡",
+        "feat: generic Windows proxy and TUN detection without Clash": "网络页新增通用 Windows 代理与 TUN 虚拟网卡检测，不再只依赖 Clash",
+        "feat: show proxy status notice when proxy turns on or off": "代理启用或关闭时，灵动岛弹出状态提醒，与隐私提示保持一致",
+        "fix: weather direct fallback and richer idle clock": "修复系统代理残留时天气无法连接的问题，并补全收起态日期与天气显示",
+        "fix: keep proxy detection running silently in background": "修复收起时无法检测代理状态的问题，代理检测改为后台静默运行",
     }
     if not previous_version:
         return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
