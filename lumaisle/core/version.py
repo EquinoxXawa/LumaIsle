@@ -2,7 +2,9 @@
 """应用版本与发布仓库信息（单一版本来源）。"""
 from __future__ import annotations
 
-APP_VERSION = "1.5.1.fix"
+import re
+
+APP_VERSION = "1.5.2-hotfix"
 GITHUB_OWNER = "EquinoxXawa"
 GITHUB_REPO = "LumaIsle"
 RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
@@ -12,12 +14,10 @@ LATEST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/release
 def version_tuple(value: str) -> tuple[int, int, int]:
     """把 v1.2.3 / 1.2.3 转成可比较元组；无效返回 (0, 0, 0)。"""
     text = str(value or "").strip().lstrip("vV")
-    parts = text.split(".")
-    try:
-        nums = [int(parts[0]), int(parts[1]), int(parts[2])]
-    except (ValueError, IndexError):
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)", text)
+    if not m:
         return (0, 0, 0)
-    return (nums[0], nums[1], nums[2])
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
 def is_newer(candidate: str, current: str = APP_VERSION) -> bool:

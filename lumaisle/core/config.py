@@ -54,6 +54,9 @@ DEFAULTS: dict = {
     "update": {
         "auto_check": True,          # 仅自动检查新版本，不自动下载/安装
         "skipped_version": "",       # 用户选择忽略的版本
+        "hotfix_auto": True,         # 运行期间自动检查并应用热修复
+        "hotfix_interval_s": 180,    # 热修复检查间隔（秒）；条件请求，低内存低流量
+        "hotfix_skipped": "",        # 忽略的热修复版本
     },
     "privacy": {
         "sound": True,

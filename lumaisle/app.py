@@ -184,6 +184,7 @@ def main():
     from .services.mailcheck import MailCheckService
     from .services.media import MediaService
     from .services.updater import UpdateService
+    from .services.hotfix import HotfixService
     from .services.notify import NotifyService
     from .services.stocks import StockService
     from .services.system import RadioService, WindowService
@@ -218,6 +219,7 @@ def main():
     ctx = SimpleNamespace()
     ctx.media = MediaService()
     ctx.update = UpdateService()
+    ctx.hotfix = HotfixService()
     ctx.audio = AudioService()
     ctx.brightness = BrightnessService()
     ctx.radio = RadioService()
@@ -269,6 +271,7 @@ def main():
     for _name, _svc, _essential, _group in (
         ("media", ctx.media, True, "core"), ("audio", ctx.audio, True, "core"),
         ("update", ctx.update, False, "background"),
+        ("hotfix", ctx.hotfix, True, "background"),
         ("brightness", ctx.brightness, True, "core"), ("radio", ctx.radio, True, "core"),
         ("windows", ctx.windows, True, "core"), ("notify", ctx.notify, True, "core"),
         ("translate", ctx.translate, True, "core"), ("clipboard", ctx.clipboard, True, "core"),
@@ -841,8 +844,20 @@ def main():
     fs_timer = QtCore.QTimer(app, interval=1000, timeout=check_fullscreen)
 
     # ---------------- 启动 ----------------
+    def _restart_for_hotfix(version):
+        """热修复写入 state.json 后延迟重新拉起自己，让新模块在下次启动生效。"""
+        try:
+            import subprocess
+            launcher = str(ROOT / "lumaisle.vbs")
+            cmd = f'ping -n 3 127.0.0.1 >nul & start "" wscript.exe "{launcher}"'
+            subprocess.Popen(["cmd", "/c", cmd], creationflags=0x08000000, close_fds=True)
+        except Exception:
+            traceback.print_exc()
+        QtCore.QTimer.singleShot(120, app.quit)
+
+    ctx.hotfix.applied.connect(_restart_for_hotfix)
     island.show()
-    _names = ["media", "audio", "update", "brightness", "radio", "windows", "notify", "weather", "clash",
+    _names = ["media", "audio", "update", "hotfix", "brightness", "radio", "windows", "notify", "weather", "clash",
               "translate", "clipboard", "mailcheck", "learn", "perf", "privacy", "devices",
               "stash", "downloads"]
     if "stock" in island.nav.keys():

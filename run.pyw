@@ -72,6 +72,12 @@ sys.stderr = _Tee(sys.stderr, _log)
 try:
     from lumaisle.core.comsafe import install as _install_com_safety
     _install_com_safety()
+    try:
+        # 如果有已安装的 hotfix，先挂载覆盖加载器，再导入 app。
+        from lumaisle.core.hotfix_loader import install as _install_hotfix_loader
+        _install_hotfix_loader()
+    except Exception:
+        traceback.print_exc()
     from lumaisle.app import main
     sys.exit(main())
 except SystemExit:

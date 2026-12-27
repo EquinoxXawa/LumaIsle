@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import re
 import threading
+import time
 import unicodedata
 
 import httpx
@@ -184,14 +185,35 @@ class Lyrics:
 
 class LyricsService(QtCore.QObject):
     ready = QtCore.Signal(str)
+    RETRY_SECONDS = 12.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         ui(lambda: None)
-        self._client = httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), headers=HEADERS)
+        # 歌词服务不能盲目跟随残留的系统代理：优先直连，直连失败再回退系统代理/VPN。
+        self._direct = httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), headers=HEADERS,
+                                    trust_env=False, follow_redirects=True)
+        # 兼容既有测试与旧代码：_client 指向直连客户端，可被替换为 MockTransport 客户端。
+        self._client = self._direct
+        self._proxy = httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), headers=HEADERS,
+                                   trust_env=True, follow_redirects=True)
         self._cache: dict[str, Lyrics | None] = {}
         self._pending: set[str] = set()
+        self._meta: dict[str, dict] = {}
+        self._retry_until: dict[str, float] = {}
         self._lock = threading.Lock()
+
+    def _get(self, url: str, **kwargs):
+        """优先直连，失败再走系统代理；避免残留代理地址导致歌词请求永久失败。"""
+        last_error = None
+        for client in (self._client, self._proxy):
+            if client is None:
+                continue
+            try:
+                return client.get(url, **kwargs)
+            except (httpx.HTTPError, OSError, ValueError) as exc:
+                last_error = exc
+        raise last_error or httpx.ConnectError("lyrics request failed")
 
     @staticmethod
     def key(m: dict) -> str:
@@ -215,32 +237,77 @@ class LyricsService(QtCore.QObject):
                 return self._cache[k]
             if k in self._pending:
                 return None
+            if self._retry_until.get(k, 0.0) > time.monotonic():
+                return None
             self._pending.add(k)
-        run_bg(self._fetch, dict(m), on_done=lambda res, k=k: self._done(k, res),
-               on_error=lambda e, k=k: self._done(k, None))
+            self._meta[k] = dict(m)
+        self._start(k)
         return None
 
-    def _done(self, k: str, res):
+    def _start(self, k: str):
+        with self._lock:
+            m = self._meta.get(k)
+        if not m:
+            return
+        run_bg(self._fetch, dict(m), on_done=lambda res, k=k: self._done(k, res),
+               on_error=lambda e, k=k: self._done(k, None, failed=True))
+
+    def _done(self, k: str, res, failed: bool = False):
         with self._lock:
             self._pending.discard(k)
-            self._cache[k] = res
-            if len(self._cache) > 200:
-                self._cache.pop(next(iter(self._cache)))
+            if failed:
+                # 网络失败不是“没有歌词”：不要缓存 None，稍后自动重试。
+                self._retry_until[k] = time.monotonic() + self.RETRY_SECONDS
+            else:
+                self._retry_until.pop(k, None)
+                self._cache[k] = res
+                self._meta.pop(k, None)
+                if len(self._cache) > 60:
+                    self._cache.pop(next(iter(self._cache)))
+                if len(self._meta) > 120:
+                    self._meta.pop(next(iter(self._meta)))
+        if failed:
+            QtCore.QTimer.singleShot(int(self.RETRY_SECONDS * 1000), lambda k=k: self._retry(k))
         self.ready.emit(k)
+
+    def _retry(self, k: str):
+        with self._lock:
+            if k in self._cache or k in self._pending:
+                return
+            m = self._meta.get(k)
+            if not m:
+                return
+            self._retry_until.pop(k, None)
+            self._pending.add(k)
+        self._start(k)
 
     # ---------------- 网络 ----------------
     def _fetch(self, m: dict) -> Lyrics | None:
+        had_error = None
         try:
             lyrics = self._netease(m)
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            had_error = exc
             lyrics = None
-        return lyrics or self._lrclib(m)
+        if lyrics:
+            return lyrics
+        try:
+            lyrics = self._lrclib(m)
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            had_error = exc
+            lyrics = None
+        if lyrics:
+            return lyrics
+        if had_error is not None:
+            # 至少一个来源网络失败：按暂时失败处理，不落成“真无歌词”。
+            raise had_error
+        return None
 
     def _netease(self, m: dict) -> Lyrics | None:
         sid = str(m.get("song_id") or "") or self._search(m)
         if not sid:
             return None
-        r = self._client.get(API + "/song/lyric", params={"id": sid, "lv": 1, "tv": -1, "yv": 1, "ytv": 1})
+        r = self._get(API + "/song/lyric", params={"id": sid, "lv": 1, "tv": -1, "yv": 1, "ytv": 1})
         r.raise_for_status()
         j = r.json()
         if j.get("nolyric") or j.get("uncollected"):
@@ -262,7 +329,7 @@ class LyricsService(QtCore.QObject):
             return ""  # 避免把没有时间轴或很长的视频误配为歌曲
         title = re.sub(r"\s*[\(（\[【].*?[\)）\]】]\s*", " ", m.get("title") or "").strip() or m.get("title", "")
         q = f"{title} {m.get('artist') or ''}".strip()
-        r = self._client.get(API + "/search/get/web", params={"s": q, "type": 1, "limit": 8})
+        r = self._get(API + "/search/get/web", params={"s": q, "type": 1, "limit": 8})
         r.raise_for_status()
         songs = ((r.json().get("result") or {}).get("songs")) or []
         names = {_name(title), _name(m.get("title"))}
@@ -279,9 +346,9 @@ class LyricsService(QtCore.QObject):
         if not artist.strip() or not (30 <= dur <= 15 * 60):
             return None
         params = {"track_name": m["title"], "artist_name": artist}
-        response = self._client.get("https://lrclib.net/api/search", params=params,
-                                    headers={"User-Agent": "LumaIsle",
-                                             "Referer": "https://lrclib.net/"})
+        response = self._get("https://lrclib.net/api/search", params=params,
+                             headers={"User-Agent": "LumaIsle",
+                                      "Referer": "https://lrclib.net/"})
         response.raise_for_status()
         matches = []
         for record in response.json():

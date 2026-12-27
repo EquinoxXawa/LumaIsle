@@ -1,0 +1,369 @@
+# -*- coding: utf-8 -*-
+"""实时热修复服务。
+
+低内存设计：
+- 复用单个 QNetworkAccessManager，不创建线程/子进程轮询；
+- 用 ETag 条件请求，304 时零响应体；
+- 默认每 3 分钟检查一次（GitHub 匿名 API 限额 60 次/小时），并在网络恢复时立刻补检；
+- 下载的 zip 很小，直接流式写入磁盘，校验 SHA-256 后再原子切换到 data/hotfix/。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import py_compile
+import re
+import shutil
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from PySide6 import QtCore, QtNetwork
+
+from ..core import bg
+from ..core import hotfix_loader
+from ..core.config import DATA_DIR, cfg
+from ..core.version import APP_VERSION, GITHUB_OWNER, GITHUB_REPO
+
+HOTFIX_DIR = DATA_DIR / "hotfix"
+STATE_PATH = HOTFIX_DIR / "state.json"
+VERSIONS_DIR = HOTFIX_DIR / "versions"
+PENDING_DIR = HOTFIX_DIR / "pending"
+DEFAULT_INTERVAL_S = 180
+MAX_ZIP_BYTES = 8 * 1024 * 1024
+HOTFIX_LIST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=10"
+
+
+def _atomic_write(path: Path, data: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(data, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_rel(rel: str) -> bool:
+    parts = Path(rel).parts
+    return bool(
+        rel.startswith("lumaisle/")
+        and rel.endswith(".py")
+        and ".." not in parts
+        and not Path(rel).is_absolute()
+    )
+
+
+def stage_hotfix(zip_path: Path, expected_digest: str = "", expected_version: str = "") -> str:
+    """校验 zip、解压到新版本目录并原子更新 state.json；返回版本号。"""
+    if zip_path.stat().st_size > MAX_ZIP_BYTES:
+        raise ValueError("热修复包过大")
+    if expected_digest:
+        algo, _, want = expected_digest.partition(":")
+        if algo.lower() != "sha256" or not want:
+            raise ValueError("不支持的校验摘要")
+        if _sha256_file(zip_path).lower() != want.lower():
+            raise ValueError("热修复包 SHA-256 不匹配")
+    with zipfile.ZipFile(zip_path) as zf:
+        names = set(zf.namelist())
+        if "hotfix.json" not in names:
+            raise ValueError("缺少 hotfix.json")
+        manifest = json.loads(zf.read("hotfix.json").decode("utf-8"))
+        version = str(manifest.get("version") or expected_version or "").strip()
+        if not version or not re.fullmatch(r"[0-9A-Za-z._+\-]+", version):
+            raise ValueError("热修复版本号无效")
+        if expected_version and version != expected_version:
+            raise ValueError("热修复版本与 Release 不一致")
+        if version == APP_VERSION:
+            raise ValueError("热修复版本与应用版本相同")
+        files = manifest.get("files")
+        if not isinstance(files, dict) or not files:
+            raise ValueError("hotfix.json 缺少 files")
+        safe_ver = re.sub(r"[^0-9A-Za-z._\-]", "_", version)
+        target = VERSIONS_DIR / safe_ver
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True, exist_ok=True)
+        verified: dict[str, str] = {}
+        try:
+            for rel, digest in files.items():
+                if not isinstance(rel, str) or not isinstance(digest, str) or not _safe_rel(rel):
+                    raise ValueError(f"非法热修复路径：{rel!r}")
+                if rel not in names:
+                    raise ValueError(f"热修复包缺少文件：{rel}")
+                data = zf.read(rel)
+                got = hashlib.sha256(data).hexdigest()
+                if got.lower() != digest.lower():
+                    raise ValueError(f"文件校验失败：{rel}")
+                dest = target / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                py_compile.compile(str(dest), doraise=True)
+                verified[rel] = digest.lower()
+            # 加载器自身和核心启动文件允许被补丁覆盖，但必须是已校验通过的 py 文件。
+            state = {"version": version, "dir": f"versions/{safe_ver}", "files": verified}
+            _atomic_write(STATE_PATH, json.dumps(state, ensure_ascii=False, indent=2))
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
+            raise
+    # 清理旧版本，只保留当前生效版本
+    try:
+        for item in VERSIONS_DIR.iterdir():
+            if item.is_dir() and item.name != safe_ver:
+                shutil.rmtree(item, ignore_errors=True)
+    except Exception:
+        pass
+    return version
+
+
+class HotfixService(QtCore.QObject):
+    checked = QtCore.Signal(str)
+    applied = QtCore.Signal(str)
+    failed = QtCore.Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._timer = QtCore.QTimer(self)
+        self._timer.timeout.connect(self.check_now)
+        self._nam: QtNetwork.QNetworkAccessManager | None = None
+        self._netinfo = None
+        self._reply = None
+        self._etag = ""
+        self._busy = False
+        self._last_check = 0.0
+        self._last_apply_fail_tag = ""
+        self._download_file = None
+        self._download_path: Path | None = None
+        self._download_tag = ""
+        self._download_digest = ""
+
+    def start(self):
+        if not cfg.get("update.hotfix_auto", True):
+            return
+        if self._timer.isActive():
+            return
+        try:
+            HOTFIX_DIR.mkdir(parents=True, exist_ok=True)
+            VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
+            PENDING_DIR.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        interval = max(30, int(cfg.get("update.hotfix_interval_s", DEFAULT_INTERVAL_S) or DEFAULT_INTERVAL_S))
+        self._timer.setInterval(interval * 1000)
+        self._timer.start()
+        # 启动后稍等后台稳定再首检；不阻塞启动。
+        QtCore.QTimer.singleShot(4500, self.check_now)
+        # 网络恢复/重新联网时立刻触发（节流到最少 15 秒一次）。
+        try:
+            from PySide6 import QtNetwork as _QN
+            if _QN.QNetworkInformation.load(_QN.QNetworkInformation.Feature.Reachability):
+                self._netinfo = _QN.QNetworkInformation.instance()
+                self._netinfo.reachabilityChanged.connect(self._on_reachability)
+        except Exception:
+            self._netinfo = None
+
+    def stop(self):
+        try:
+            self._timer.stop()
+        except Exception:
+            pass
+        if self._reply is not None:
+            try:
+                self._reply.abort()
+                self._reply.deleteLater()
+            except Exception:
+                pass
+            self._reply = None
+        if self._download_file is not None:
+            try:
+                self._download_file.close()
+            except Exception:
+                pass
+            self._download_file = None
+        self._busy = False
+
+    def _on_reachability(self, reachability):
+        name = str(reachability)
+        if "Internet" not in name:
+            return
+        if time.monotonic() - self._last_check < 15:
+            return
+        QtCore.QTimer.singleShot(1500, self.check_now)
+
+    def check_now(self):
+        if not cfg.get("update.hotfix_auto", True) or self._busy:
+            return
+        now = time.monotonic()
+        interval = max(30, int(cfg.get("update.hotfix_interval_s", DEFAULT_INTERVAL_S) or DEFAULT_INTERVAL_S))
+        if self._last_check and now - self._last_check < max(15, interval * 0.8):
+            return
+        self._last_check = now
+        self._busy = True
+        if self._nam is None:
+            self._nam = QtNetwork.QNetworkAccessManager(self)
+        req = QtNetwork.QNetworkRequest(QtCore.QUrl(HOTFIX_LIST_API))
+        req.setRawHeader(b"User-Agent", b"LumaIsle/" + APP_VERSION.encode("utf-8", "ignore"))
+        req.setRawHeader(b"Accept", b"application/vnd.github+json")
+        if self._etag:
+            req.setRawHeader(b"If-None-Match", self._etag.encode("utf-8", "ignore"))
+        reply = self._nam.get(req)
+        self._reply = reply
+        reply.finished.connect(self._on_release_reply)
+
+    def _on_release_reply(self):
+        reply = self._reply
+        self._reply = None
+        if reply is None:
+            self._busy = False
+            return
+        try:
+            status = reply.attribute(QtNetwork.QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            if status == 304:
+                self.checked.emit("up_to_date")
+                return
+            if reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError or status != 200:
+                self.failed.emit(f"check:{status}:{reply.errorString()}")
+                return
+            self._etag = bytes(reply.rawHeader("ETag")).decode("utf-8", "ignore")
+            payload = json.loads(bytes(reply.readAll()).decode("utf-8"))
+            releases = payload if isinstance(payload, list) else [payload]
+            asset = None
+            tag = ""
+            for release in releases:
+                if not isinstance(release, dict) or release.get("draft"):
+                    continue
+                cur_tag = str(release.get("tag_name") or "").strip().lstrip("vV")
+                if not cur_tag:
+                    continue
+                if cur_tag == hotfix_loader.active_version() or cur_tag == str(cfg.get("update.hotfix_skipped", "")):
+                    continue
+                if cur_tag == self._last_apply_fail_tag:
+                    continue
+                for item in release.get("assets") or []:
+                    name = str(item.get("name") or "")
+                    if name.lower().endswith(".hotfix.zip"):
+                        asset = item
+                        tag = cur_tag
+                        break
+                if asset:
+                    break
+            if not asset:
+                self.checked.emit("up_to_date")
+                return
+            digest = str(asset.get("digest") or "")
+            if not digest.lower().startswith("sha256:") or not asset.get("browser_download_url"):
+                self.failed.emit("hotfix digest/url missing")
+                return
+            self._download_tag = tag
+            self._download_digest = digest
+            self._download_path = PENDING_DIR / "incoming.zip"
+            try:
+                self._download_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._download_file = open(self._download_path, "wb")
+            req = QtNetwork.QNetworkRequest(QtCore.QUrl(str(asset["browser_download_url"])))
+            req.setRawHeader(b"User-Agent", b"LumaIsle/" + APP_VERSION.encode("utf-8", "ignore"))
+            req.setAttribute(
+                QtNetwork.QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                QtNetwork.QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+            )
+            dl = self._nam.get(req)
+            self._reply = dl
+            dl.readyRead.connect(self._on_download_ready)
+            dl.finished.connect(self._on_download_reply)
+        except Exception as exc:
+            self.failed.emit(f"check-exc:{exc}")
+        finally:
+            if self._reply is None:
+                self._busy = False
+            try:
+                reply.deleteLater()
+            except Exception:
+                pass
+
+    def _on_download_ready(self):
+        reply = self._reply
+        if reply is None or self._download_file is None:
+            return
+        try:
+            data = bytes(reply.readAll())
+            if data:
+                self._download_file.write(data)
+        except Exception:
+            pass
+
+    def _close_download(self):
+        if self._download_file is not None:
+            try:
+                self._download_file.close()
+            except Exception:
+                pass
+            self._download_file = None
+
+    def _on_download_reply(self):
+        reply = self._reply
+        self._reply = None
+        try:
+            if reply is not None:
+                try:
+                    data = bytes(reply.readAll())
+                    if data and self._download_file is not None:
+                        self._download_file.write(data)
+                except Exception:
+                    pass
+            self._close_download()
+            if reply is None or reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError:
+                self._last_apply_fail_tag = self._download_tag
+                self.failed.emit("download")
+                return
+            if self._download_path is None:
+                return
+            path = self._download_path
+
+            def work():
+                return stage_hotfix(path, self._download_digest, self._download_tag)
+
+            bg.run_bg(
+                work,
+                on_done=lambda ver: self._on_hotfix_applied(str(ver)),
+                on_error=lambda exc: self._on_hotfix_error(str(exc)),
+            )
+        except Exception as exc:
+            self._last_apply_fail_tag = self._download_tag
+            self.failed.emit(f"apply-exc:{exc}")
+            self._busy = False
+        finally:
+            if reply is not None:
+                try:
+                    reply.deleteLater()
+                except Exception:
+                    pass
+
+    def _on_hotfix_applied(self, version: str):
+        self._busy = False
+        self._last_apply_fail_tag = ""
+        try:
+            if self._download_path is not None:
+                self._download_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        if version:
+            self.applied.emit(version)
+
+    def _on_hotfix_error(self, message: str):
+        self._busy = False
+        self._last_apply_fail_tag = self._download_tag
+        try:
+            if self._download_path is not None:
+                self._download_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        self.failed.emit(f"apply:{message}")
