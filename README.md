@@ -95,11 +95,6 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
   <img src="docs/screenshots/live/mail-accounts.jpg" width="420" alt="邮箱托管">
   <img src="docs/screenshots/live/agents.jpg" width="420" alt="本地 Agent">
 </p>
-<p align="center">
-  <img src="docs/screenshots/live/mail-notice.jpg" width="420" alt="邮件提醒">
-  <img src="docs/screenshots/live/proxy-notice.jpg" width="420" alt="代理状态提醒">
-</p>
-
 ---
 
 ## 🚀 安装与运行

@@ -183,10 +183,6 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 
 <p align="center"><img src="screenshots/live/settings-lyrics.jpg" width="760" alt="设置-歌词"></p>
 <p align="center"><img src="screenshots/live/settings-privacy.jpg" width="760" alt="设置-隐私"></p>
-<p align="center"><img src="screenshots/live/mail-notice.jpg" width="760" alt="邮件提醒"></p>
-<p align="center"><img src="screenshots/live/proxy-notice.jpg" width="760" alt="代理状态提醒"></p>
-<p align="center"><img src="screenshots/live/agent-notice.jpg" width="760" alt="Agent 任务提醒"></p>
-
 ---
 
 ## 6. 隐私提示界面
