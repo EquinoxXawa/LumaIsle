@@ -31,10 +31,10 @@ class ProxyPage(Page):
         self.extra = Label("TUN -- · 系统代理 -- · 模式 --", 11, level=3)
         self.btn_sys = PillButton("系统代理", height=28)
         self.btn_tun = PillButton("TUN", height=28)
-        self.btn_open = PillButton("打开 Clash", G.GLOBE, height=28, primary=True)
-        self.btn_sys.clicked.connect(lambda: ctx.clash.set_sysproxy(not self._d.get("sysproxy")))
-        self.btn_tun.clicked.connect(lambda: ctx.clash.set_tun(not self._d.get("tun")))
-        self.btn_open.clicked.connect(lambda: ctx.clash.open_app())
+        self.btn_open = PillButton("打开代理设置", G.GLOBE, height=28, primary=True)
+        self.btn_sys.clicked.connect(self._toggle_sysproxy)
+        self.btn_tun.clicked.connect(self._toggle_tun)
+        self.btn_open.clicked.connect(self._open_proxy_settings)
         top = Card(radius=18)
         top.setLayout(vbox(self.status, self.sub, self.node, self.traffic, spacing=2, margins=(14, 10, 14, 10)))
         bottom = Card(radius=18)
@@ -49,29 +49,103 @@ class ProxyPage(Page):
         if not self.active:
             return
         ok = bool(d.get("ok"))
-        if ok:
-            self.status.setText("● 代理服务运行中")
-            sub = f"模式 {MODE_NAMES.get(d.get('mode'), d.get('mode') or '--')}"
-            if d.get("system_proxy") is not None:
-                sub += f" · 系统代理 {'开' if d.get('system_proxy') else '关'}"
-            if d.get("error"):
-                sub += f" · {d['error']}"
-            self.sub.setText(sub)
-            self.node.setText(f"节点  {d.get('node') or '--'}")
-            up, down = d.get("up"), d.get("down")
-            self.traffic.setText("↑ --  ↓ --" if up is None else f"↑ {_rate(up)}  ↓ {_rate(down)}")
-            mode = MODE_NAMES.get(d.get("mode"), d.get("mode") or "--")
-            self.extra.setText(f"TUN {'开' if d.get('tun') else '关'} · 系统代理 {'开' if d.get('sysproxy') else '关'} · {mode}")
-            self.btn_sys.set_text("系统代理 开" if d.get("sysproxy") else "系统代理 关")
-            self.btn_tun.set_text("TUN 开" if d.get("tun") else "TUN 关")
-            self.btn_sys.set_primary(bool(d.get("sysproxy")))
-            self.btn_tun.set_primary(bool(d.get("tun")))
+        g = d.get("generic")
+        if not isinstance(g, dict) or "active" not in g:
+            # 兼容旧的 / 测试中的 Clash-only 数据
+            g = {
+                "active": bool(ok or d.get("sysproxy") or d.get("tun")),
+                "configured": bool(ok or d.get("sysproxy") or d.get("tun")),
+                "system_proxy": bool(d.get("sysproxy")),
+                "proxy_server": "",
+                "pac": False, "pac_url": "",
+                "winhttp": False, "winhttp_proxy": "",
+                "tun": bool(d.get("tun")), "tun_adapters": [],
+                "proxy_listening": None, "listener_process": "", "listener_port": None,
+                "reasons": (["tun"] if d.get("tun") else []) + (["system_proxy"] if d.get("sysproxy") else []),
+            }
+        active = bool(g.get("active"))
+        configured = bool(g.get("configured"))
+        reasons = list(g.get("reasons") or [])
+        names = {"system_proxy": "系统代理", "pac": "PAC 自动代理",
+                 "winhttp": "WinHTTP", "tun": "TUN / 虚拟网卡"}
+
+        if active:
+            self.status.setText("● 代理已启用")
+            self.sub.setText(" · ".join(names.get(x, x) for x in reasons) or "已检测到代理接管")
+        elif configured:
+            self.status.setText("◐ 已配置但未生效")
+            self.sub.setText("检测到代理配置，但对应端口/通道未确认生效")
         else:
-            self.status.setText("○ 代理服务未运行")
-            self.sub.setText(str(d.get("error") or "启动 Clash Verge 后自动连接"))
+            self.status.setText("○ 未检测到代理")
+            self.sub.setText("未发现系统代理 / PAC / WinHTTP / TUN 接管")
+
+        # 第一行详情：Clash 运行时优先节点；否则显示实际代理目标的概览
+        tun_names = " / ".join(str(a.get("name") or "") for a in (g.get("tun_adapters") or []) if isinstance(a, dict))
+        if ok and d.get("node"):
+            self.node.setText(f"节点  {d.get('node') or '--'}")
+        elif g.get("system_proxy"):
+            srv = str(g.get("proxy_server") or "").strip() or "已开启"
+            self.node.setText(f"系统代理  {srv}")
+        elif g.get("pac"):
+            self.node.setText(f"PAC  {str(g.get('pac_url') or '').strip() or '已配置'}")
+        elif g.get("tun"):
+            self.node.setText(f"虚拟网卡  {tun_names or 'TUN'}")
+        elif g.get("winhttp"):
+            self.node.setText(f"WinHTTP  {g.get('winhttp_proxy') or '已启用'}")
+        else:
             self.node.setText("节点  --")
+
+        up, down = d.get("up"), d.get("down")
+        if ok and up is not None:
+            self.traffic.setText(f"↑ {_rate(up)}  ↓ {_rate(down)}")
+        elif g.get("tun"):
+            self.traffic.setText(f"流量接管  {tun_names or 'TUN'}")
+        else:
             self.traffic.setText("↑ --  ↓ --")
-            self.extra.setText("TUN -- · 系统代理 -- · 模式 --")
+
+        chips = [
+            f"系统代理 {'开' if g.get('system_proxy') else '关'}",
+            f"TUN {'开' if g.get('tun') else '关'}",
+            f"WinHTTP {'开' if g.get('winhttp') else '关'}",
+            f"PAC {'开' if g.get('pac') else '关'}",
+        ]
+        local_err = g.get("proxy_listening") is False
+        if g.get("system_proxy") and local_err:
+            chips[0] += "（端口未监听）"
+        elif g.get("system_proxy") and g.get("proxy_listening") and g.get("listener_process"):
+            chips[0] += f"（{g.get('listener_process')}）"
+        if ok:
+            chips.append(f"Clash {MODE_NAMES.get(d.get('mode'), d.get('mode') or '--')}")
+        self.extra.setText(" · ".join(chips))
+
+        # 按钮：Clash 在时提供系统代理/TUN 开关；不在时改为打开 Windows 代理设置
+        self.btn_sys.setVisible(ok)
+        self.btn_tun.setVisible(ok)
+        if ok:
+            self.btn_sys.set_text("系统代理 开" if g.get("system_proxy") else "系统代理 关")
+            self.btn_tun.set_text("TUN 开" if g.get("tun") else "TUN 关")
+            self.btn_sys.set_primary(bool(g.get("system_proxy")))
+            self.btn_tun.set_primary(bool(g.get("tun")))
+            self.btn_open.set_text("打开 Clash")
+        else:
+            self.btn_open.set_text("打开代理设置")
+            self.btn_open.set_primary(bool(active))
+
+    def _toggle_sysproxy(self):
+        if self._d.get("ok"):
+            self.ctx.clash.set_sysproxy(not self._d.get("sysproxy"))
+        else:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl("ms-settings:network-proxy"))
+
+    def _toggle_tun(self):
+        if self._d.get("ok"):
+            self.ctx.clash.set_tun(not self._d.get("tun"))
+
+    def _open_proxy_settings(self):
+        if self._d.get("ok"):
+            self.ctx.clash.open_app()
+        else:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl("ms-settings:network-proxy"))
 
     def on_show(self):
         super().on_show()

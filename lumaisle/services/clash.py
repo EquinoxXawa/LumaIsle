@@ -296,12 +296,18 @@ class ClashService(QtCore.QObject):
 
     # ---------- polling ----------
     def _loop(self):
+        from .proxy_probe import probe_network_proxy
+
         while not self._stop.is_set():
             t0 = time.monotonic()
             if self._paused.is_set():
                 self._wake.wait(0.25)
                 self._wake.clear()
                 continue
+            try:
+                generic = probe_network_proxy()
+            except Exception as e:  # noqa: BLE001
+                generic = {"active": False, "configured": False, "reasons": [], "error": str(e)[:120]}
             try:
                 d = self._poll()
             except Exception as e:  # noqa: BLE001
@@ -310,10 +316,13 @@ class ClashService(QtCore.QObject):
                 down_err = isinstance(e, (FileNotFoundError, httpx.ConnectError)) or "未运行" in str(e)
                 d = {"ok": False, "error": "Clash 未运行" if down_err else f"Clash 连接失败：{str(e)[:60]}",
                      "running": False, "mode": "", "tun": False, "up": 0, "down": 0, "conns": 0,
-                     "group": "", "node": "", "nodes": [], "delay": None, "sysproxy": en, "transport": ""}
+                     "group": "", "node": "", "nodes": [], "delay": None, "sysproxy": en, "transport": "",
+                     "generic": generic}
+            if "generic" not in d:
+                d["generic"] = generic
             self.last = d
             self.updated.emit(d)
-            wait = (1.0 if d.get("ok") else 3.0) - (time.monotonic() - t0)
+            wait = (1.0 if d.get("ok") else 1.5) - (time.monotonic() - t0)
             self._wake.wait(max(0.05, wait))
             self._wake.clear()
 
