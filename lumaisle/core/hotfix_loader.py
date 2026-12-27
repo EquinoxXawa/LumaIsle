@@ -24,7 +24,11 @@ STATE_PATH = HOTFIX_DIR / "state.json"
 def compatible_version(version: str) -> bool:
     """旧版本残留的热修复不能覆盖新完整版模块。"""
     text = str(version or "").strip().lstrip("vV")
-    return bool(re.fullmatch(re.escape(APP_VERSION) + r"\.\d+", text))
+    m = re.fullmatch(re.escape(APP_VERSION) + r"\.(\d+)", text)
+    if not m:
+        return False
+    # 1.5.2-hotfix.1 / .2 的覆盖层仍引用已移除的 usage 页面，源码已包含其修复，禁止再加载
+    return int(m.group(1)) > 2
 
 
 def read_state() -> dict[str, Any] | None:

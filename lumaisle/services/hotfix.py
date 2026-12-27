@@ -39,7 +39,11 @@ HOTFIX_LIST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/re
 def compatible_version(version: str) -> bool:
     """只允许覆盖当前应用版本的热修复（1.5.2-hotfix.N）。"""
     text = str(version or "").strip().lstrip("vV")
-    return bool(re.fullmatch(re.escape(APP_VERSION) + r"\.\d+", text))
+    m = re.fullmatch(re.escape(APP_VERSION) + r"\.(\d+)", text)
+    if not m:
+        return False
+    # 1.5.2-hotfix.1 / .2 含已删除的 usage 页面引用，源码已合并其修复，禁止拉取
+    return int(m.group(1)) > 2
 
 
 def _atomic_write(path: Path, data: str) -> None:

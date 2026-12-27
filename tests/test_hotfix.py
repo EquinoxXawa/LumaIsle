@@ -28,7 +28,9 @@ def make_hotfix_zip(path: Path, version: str) -> Path:
 
 class HotfixCompatibilityTests(unittest.TestCase):
     def test_only_current_base_version_allowed(self):
-        self.assertTrue(hotfix.compatible_version(APP_VERSION + ".1"))
+        self.assertFalse(hotfix.compatible_version(APP_VERSION + ".1"))
+        self.assertFalse(hotfix.compatible_version(APP_VERSION + ".2"))
+        self.assertTrue(hotfix.compatible_version(APP_VERSION + ".3"))
         self.assertTrue(hotfix.compatible_version("v" + APP_VERSION + ".12"))
         self.assertFalse(hotfix.compatible_version("1.5.1.1"))
         self.assertFalse(hotfix.compatible_version("1.6.0.1"))
