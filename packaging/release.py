@@ -98,6 +98,13 @@ def _release_changes(previous_version: str | None) -> str:
     subject_zh = {
         "fix: keep expanded island open when enabling passthrough": "修复开启可穿透时展开的灵动岛意外收起的问题",
         "chore: license project under Apache-2.0": "开源协议更新：项目切换为 Apache-2.0 许可证",
+        "fix: smooth island expand with rounded snapshot reveal": "修复灵动岛展开卡顿、抖动与突兀切换，优化展开过渡动画",
+        "fix: keep island visible while capturing expand snapshot": "修复展开过渡期间灵动岛可能短暂不可见的问题",
+        "feat: live clip-scale reveal for island transitions": "展开与切页改为真实内容实时圆角裁切缩放动效，去掉快照与冻结逻辑",
+        "feat: per-theme dark glass palettes and controls": "新增每个主题专属的暗色液态玻璃配色与控件材质",
+        "feat: flat glass settings rows and underline navigation": "设置页改为无卡片分组列表，顶栏改用极简下划线导航",
+        "fix: stabilize top navigation icon spacing": "修复顶栏图标间距不一致、切换叠加与瞬间跳跃的问题",
+        "fix: replace nav hover circle with animated underline": "顶栏悬停实心圆改为平滑渐显的主题色细线",
     }
     if not previous_version:
         return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
@@ -138,6 +145,16 @@ def build_release_body(version: str, previous_version: str | None) -> str:
         previous=previous,
         changes=_release_changes(previous_version),
     )
+    if version == "1.5.0":
+        body = body.replace(
+            "## 较上一版本",
+            "## 大型 UI 与动效重做 · v1.5.0\n\n"
+            "本版本是一次大型 UI 与动效重做：清透液态玻璃、主题专属暗玻璃配色、"
+            "无卡片分组设置页、实时圆角裁切缩放展开与切页动效、极简下划线导航、"
+            "等宽稳定顶栏图标与柔和悬停指示。\n\n"
+            "## 较上一版本",
+            1,
+        )
     return body + (
         "\n\n### 下载校验\n"
         f"- 安装包：`LumaIsle-{version}-windows-x64.exe`\n"
