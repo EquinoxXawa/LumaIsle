@@ -848,9 +848,20 @@ def main():
         """热修复写入 state.json 后延迟重新拉起自己，让新模块在下次启动生效。"""
         try:
             import subprocess
+            import sys
             launcher = str(ROOT / "lumaisle.vbs")
-            cmd = f'ping -n 3 127.0.0.1 >nul & start "" wscript.exe "{launcher}"'
-            subprocess.Popen(["cmd", "/c", cmd], creationflags=0x08000000, close_fds=True)
+            # 不用 cmd /c + 多层引号（Windows 会把空标题误解析成路径并弹出“找不到 \\”）。
+            # 让一个独立的小进程等旧进程退出后再通过 wscript 启动 VBS 启动器。
+            helper = (
+                "import time,subprocess,sys; time.sleep(2.0); "
+                "subprocess.Popen(['wscript.exe', sys.argv[1]], "
+                "creationflags=0x08000000, close_fds=True)"
+            )
+            subprocess.Popen(
+                [sys.executable, "-c", helper, launcher],
+                creationflags=0x00000008,  # DETACHED_PROCESS
+                close_fds=True,
+            )
         except Exception:
             traceback.print_exc()
         QtCore.QTimer.singleShot(120, app.quit)

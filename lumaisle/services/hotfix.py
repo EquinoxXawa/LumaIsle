@@ -330,10 +330,12 @@ class HotfixService(QtCore.QObject):
                     pass
             self._close_download()
             if reply is None or reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError:
-                self._last_apply_fail_tag = self._download_tag
+                # 下载失败通常只是瞬时网络/502：不能永久拉黑该版本，也不能卡住 _busy。
+                self._busy = False
                 self.failed.emit("download")
                 return
             if self._download_path is None:
+                self._busy = False
                 return
             path = self._download_path
 
