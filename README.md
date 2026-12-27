@@ -77,6 +77,8 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
 
 完整界面布局与页面说明见 **[docs/UI.md](docs/UI.md)**。
 
+以下截图均来自本机实际运行的 LumaIsle：临时使用无文字深色背景隔离桌面，只截取灵动岛窗口区域；剪贴板页面使用示例文本，邮箱页面不加载个人账户，不包含其他应用或个人数据。
+
 <p align="center">
   <img src="docs/screenshots/compact.jpg" width="420" alt="收起态">
   <img src="docs/screenshots/lyrics.jpg" width="420" alt="歌词页">
@@ -160,7 +162,6 @@ python -m venv .venv
 | 控制 | 音量、亮度、WLAN、蓝牙、麦克风静音、电源模式与电源操作 | [docs/UI.md](docs/UI.md#控制中心) |
 | 剪贴板 | 剪贴板历史、文件暂存区、中转箱 | [docs/UI.md](docs/UI.md#剪贴板与文件暂存) |
 | 翻译 | 实时字幕、历史、点词查词、单词本 / Anki | [docs/UI.md](docs/UI.md#实时翻译) |
-| 用量 | DeepSeek 余额与 token、Codex 会话与额度 | [docs/UI.md](docs/UI.md#用量统计) |
 | 歌词 | 多行滚动大屏歌词 | [docs/UI.md](docs/UI.md#歌词页) |
 | 邮箱 | IMAP 邮箱托管、分级一键登录、DPAPI 加密凭据、未读检查状态 | [docs/UI.md](docs/UI.md#邮箱托管) |
 | Agent | 本地 DSH / Codex / Claude Code 任务列表与状态 | [docs/UI.md](docs/UI.md#本地-agent-任务) |
@@ -340,12 +341,12 @@ python .\packaging\build_installer.py --version 1.6.0-hotfix.fix --iscc "C:\Prog
 <p align="center">
   <img src="docs/screenshots/weather.jpg" width="300" alt="天气">
   <img src="docs/screenshots/network.jpg" width="300" alt="网络">
-  <img src="docs/screenshots/controls.jpg" width="300" alt="控制中心">
+  <img src="docs/screenshots/settings-update.jpg" width="300" alt="设置-更新">
 </p>
 <p align="center">
-  <img src="docs/screenshots/clipboard.jpg" width="300" alt="剪贴板">
-  <img src="docs/screenshots/translate.jpg" width="300" alt="翻译">
-  <img src="docs/screenshots/usage.jpg" width="300" alt="用量">
+  <img src="docs/screenshots/settings-collapse.jpg" width="300" alt="设置-收起">
+  <img src="docs/screenshots/settings-pages.jpg" width="300" alt="设置-页面">
+  <img src="docs/screenshots/settings-advanced.jpg" width="300" alt="设置-高级">
 </p>
 
 ---

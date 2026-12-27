@@ -4,7 +4,7 @@
 
 LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。窗口默认置顶、无边框并尽量不抢焦点；收起时是一条贴在屏幕边缘的胶囊，鼠标悬停后弹性展开为 640 逻辑像素宽的面板。
 
-本文档描述当前版本的界面布局、页面清单、交互方式和截图。截图为当前版本的界面截图，均只保留 LumaIsle 窗口本身，位于 [`docs/screenshots`](screenshots/)。
+本文档描述当前版本的界面布局、页面清单、交互方式和截图。截图为当前版本 LumaIsle 在本机实际运行时截取，临时使用无文字深色背景隔离桌面，仅保留 LumaIsle 窗口区域；剪贴板页面使用示例文本、邮箱页面不加载个人账户。图片位于 [`docs/screenshots`](screenshots/)。
 
 ---
 
@@ -71,11 +71,10 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 | 8 | 控制 | `ctl` | SLIDERS | 286 | 音量 / 亮度双列滑条、WLAN / 蓝牙等宽卡片、键盘状态、麦克风静音、电源模式、睡眠 / 锁屏 / 重启 / 关机（需二次确认）、截图 / 录屏 / 输出设备 |
 | 9 | 剪贴板 | `clip` | CLIP | 400 / 150 | 剪贴板文字 / 图片历史、文件暂存区、中转箱；点击条目复制 |
 | 10 | 翻译 | `trans` | TRANSLATE | 330 | 文本翻译与实时字幕入口、历史记录、点词查词、单词本与 Anki 同步 |
-| 11 | 用量 | `usage` | PULSE | 330 | DeepSeek API 余额、LumaIsle 翻译 / 字幕累计 token、Codex 最近会话与账户额度 |
-| 12 | 歌词 | `lyrics` | MUSIC | 300 | 无卡片极简歌词大屏：紧凑头部、逐词渐变高亮、翻译行、多行自动居中与边缘渐隐；滚轮手动查看时暂停自动滚动 |
-| 13 | 邮箱 | `mail_accounts` | MAIL | 448 | 分级一键邮箱托管：服务商下拉与自动识别、应用授权码、DPAPI 加密保存、未读检查状态行 |
-| 14 | Agent | `agents` | CHAT | 430 | 只读汇总 DSH / Codex / Claude Code 任务：需处理 / 进行中 / 已完成，后台异步扫描 |
-| 15 | 设置 | `settings` | GEAR | 520 | 7 标签控制中心：外观 / 收起 / 歌词 / 隐私 / 页面 / 更新 / 高级 |
+| 11 | 歌词 | `lyrics` | MUSIC | 300 | 无卡片极简歌词大屏：紧凑头部、逐词渐变高亮、翻译行、多行自动居中与边缘渐隐；滚轮手动查看时暂停自动滚动 |
+| 12 | 邮箱 | `mail_accounts` | MAIL | 448 | 分级一键邮箱托管：服务商下拉与自动识别、应用授权码、DPAPI 加密保存、未读检查状态行 |
+| 13 | Agent | `agents` | CHAT | 430 | 只读汇总 DSH / Codex / Claude Code 任务：需处理 / 进行中 / 已完成，后台异步扫描 |
+| 14 | 设置 | `settings` | GEAR | 520 | 7 标签控制中心：外观 / 收起 / 歌词 / 隐私 / 页面 / 更新 / 高级 |
 | — | 隐私提示 | `privacy_notice` | LIVE | 230 | 内部告警卡，不进入导航；检测到麦克风 / 摄像头 / 屏幕共享或录制时自动弹出 |
 | — | 代理提醒 | `proxy_notice` | GLOBE | 236 | 内部告警卡，不进入导航；代理启用 / 关闭时自动弹出（蓝色主题） |
 | — | 邮件提醒 | `mail_notice` | MAIL | 236 | 内部告警卡，不进入导航；收到新邮件时自动弹出（琥珀主题，默认 3 秒） |
@@ -114,9 +113,6 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 ### 歌词页
 <p align="center"><img src="screenshots/lyrics.jpg" width="760" alt="歌词页"></p>
 
-### 用量统计
-<p align="center"><img src="screenshots/usage.jpg" width="760" alt="用量统计"></p>
-
 ### 设备电量
 <p align="center"><img src="screenshots/devices.jpg" width="760" alt="设备电量"></p>
 
@@ -131,6 +127,10 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 ## 5. 设置控制中心
 
 <p align="center"><img src="screenshots/settings-appearance.jpg" width="760" alt="设置-外观"></p>
+
+<p align="center"><img src="screenshots/settings-collapse.jpg" width="760" alt="设置-收起"></p>
+
+<p align="center"><img src="screenshots/settings-update.jpg" width="760" alt="设置-更新"></p>
 
 七标签页（点击顶部胶囊切换）：
 
