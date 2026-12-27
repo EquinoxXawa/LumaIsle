@@ -10,7 +10,7 @@ from .base import Page
 
 
 class AgentPage(Page):
-    key, glyph, title, height = "agents", G.CHAT, "Agent", 292
+    key, glyph, title, height = "agents", G.CHAT, "Agent", 430
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -39,7 +39,12 @@ class AgentPage(Page):
         p.drawText(18, 28, "本地 Agent 任务")
         p.setFont(ui_font(10.5))
         p.setPen(QtGui.QColor(255, 255, 255, 160))
-        p.drawText(18, 48, "只读扫描 DSH 会话 · 需要处理 / 进行中 / 已完成")
+        svc = getattr(self.ctx, "agents", None) if self.ctx is not None else None
+        tools = list(getattr(svc, "tools", []) or [])
+        counts = dict(getattr(svc, "providers", {}) or {})
+        found = " · ".join(f"{k} {v}" for k, v in counts.items() if v)
+        extra = ("　发现：" + " / ".join(tools[:7])) if tools else ""
+        p.drawText(18, 48, ("只读检索本机 Agent：" + (found or "扫描中") + extra)[:72])
         if not self.items:
             rect = QtCore.QRectF(10, 60, w - 20, h - 70)
             paint_glass(p, rect, rad=14)
@@ -55,7 +60,7 @@ class AgentPage(Page):
             "idle": ("空闲", QtGui.QColor("#94A3B8")),
         }
         y = 60.0
-        for item in self.items[:4]:
+        for item in self.items[:7]:
             row = QtCore.QRectF(10, y, w - 20, 46)
             paint_glass(p, row, rad=12)
             st = str(item.get("status") or "idle")
@@ -66,8 +71,9 @@ class AgentPage(Page):
             p.setFont(ui_font(11.5, W.DemiBold))
             p.setPen(QtGui.QColor("#FFFFFF"))
             title = str(item.get("title") or "未命名 Agent")
+            prov = str(item.get("provider") or "DSH")
             p.drawText(QtCore.QRectF(38, y + 5, w - 150, 18),
-                       QtCore.Qt.AlignmentFlag.AlignVCenter, title[:32])
+                       QtCore.Qt.AlignmentFlag.AlignVCenter, f"{prov} · {title}"[:34])
             p.setFont(ui_font(9.5))
             p.setPen(QtGui.QColor(255, 255, 255, 150))
             task = str(item.get("task") or "").replace("\n", " ")

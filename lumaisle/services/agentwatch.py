@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 
+import psutil
 from PySide6 import QtCore
 
 from ..core.config import cfg
@@ -45,6 +48,8 @@ class AgentWatchService(QtCore.QObject):
         self._notified: dict[str, str] = {}
         self._sig = ""
         self._busy = False
+        self.tools: list[str] = []
+        self.providers: dict[str, int] = {}
 
     def start(self):
         if not cfg.get("agents.enabled", True):
@@ -115,42 +120,162 @@ class AgentWatchService(QtCore.QObject):
                 "turn_open": turn_open, "updated": info["mtime"],
                 "pending_items": pending_items}
 
+    def _discover_tools(self):
+        """主动发现本机可用的 Agent 工具：命令行入口 + 已知配置/数据目录 + 运行中进程。"""
+        tools = []
+        for label, exe in [("DSH", "dsh"), ("Codex", "codex"), ("Claude Code", "claude"),
+                           ("Gemini CLI", "gemini"), ("OpenCode", "opencode"),
+                           ("Cursor", "cursor"), ("Windsurf", "windsurf"), ("Aider", "aider")]:
+            if shutil.which(exe):
+                tools.append(label)
+        home = Path.home()
+        for label, rel in [("DSH", ".dsh"), ("Codex", ".codex"), ("Claude Code", ".claude"),
+                           ("Gemini/Antigravity", ".gemini"), ("GitHub Copilot", ".copilot"),
+                           ("Cursor", "AppData/Roaming/Cursor"), ("Windsurf", "AppData/Roaming/Windsurf")]:
+            if (home / rel).exists() and label not in tools:
+                tools.append(label)
+        try:
+            for p in psutil.process_iter(["name"]):
+                n = (p.info.get("name") or "").lower()
+                for key, label in [("deepseek harness", "DSH"), ("codex", "Codex"), ("claude", "Claude Code"),
+                                   ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("gemini", "Gemini CLI"),
+                                   ("goose", "Goose"), ("ollama", "Ollama"), ("opencode", "OpenCode")]:
+                    if key in n and label not in tools:
+                        tools.append(label)
+        except Exception:  # noqa: BLE001
+            pass
+        self.tools = tools
+
+    def _codex_rows(self) -> list[dict]:
+        """Codex CLI：读取 session_index.jsonl（id / thread_name / updated_at）。"""
+        rows = []
+        p = Path.home() / ".codex" / "session_index.jsonl"
+        try:
+            lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()[-10:]
+        except OSError:
+            return rows
+        for ln in reversed(lines):
+            try:
+                obj = json.loads(ln)
+            except Exception:  # noqa: BLE001
+                continue
+            sid = str(obj.get("id") or "").strip()
+            if not sid:
+                continue
+            title = str(obj.get("thread_name") or "Codex 会话").strip() or "Codex 会话"
+            ts = 0.0
+            raw = str(obj.get("updated_at") or "")
+            try:
+                ts = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+            except Exception:  # noqa: BLE001
+                pass
+            if not ts:
+                ts = time.time()
+            working = time.time() - ts < 600
+            rows.append({"sid": "codex:" + sid, "provider": "Codex", "title": title[:80], "cwd": "",
+                         "status": "working" if working else "done", "task": title[:120], "pending": 0,
+                         "last_turn": 0, "turn_open": working, "updated": ts, "pending_items": []})
+        return rows
+
+    @staticmethod
+    def _claude_text(content) -> str:
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                    return part["text"].strip()
+                if isinstance(part, str) and part.strip():
+                    return part.strip()
+        return ""
+
+    def _claude_rows(self) -> list[dict]:
+        """Claude Code：读取 ~/.claude/projects/**/*.jsonl 的最近消息。"""
+        rows = []
+        root = Path.home() / ".claude" / "projects"
+        if not root.exists():
+            return rows
+        try:
+            files = sorted(root.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:8]
+        except OSError:
+            return rows
+        for f in files:
+            try:
+                lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()[-60:]
+            except OSError:
+                continue
+            cwd, task, updated = "", "", f.stat().st_mtime
+            for ln in reversed(lines):
+                try:
+                    obj = json.loads(ln)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                cwd = cwd or str(obj.get("cwd") or "")
+                if not task:
+                    msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                    txt = self._claude_text(msg.get("content")) or self._claude_text(obj.get("content"))
+                    if txt:
+                        task = txt.replace("\n", " ").strip()
+                if cwd and task:
+                    break
+            working = time.time() - updated < 600
+            title = Path(cwd).name if cwd else f.stem[:24]
+            rows.append({"sid": "claude:" + f.stem, "provider": "Claude Code", "title": title or "Claude Code",
+                         "cwd": cwd, "status": "working" if working else "done",
+                         "task": (task or "Claude Code 会话")[:120], "pending": 0, "last_turn": 0,
+                         "turn_open": working, "updated": updated, "pending_items": []})
+        return rows
+
+    def _dsh_rows(self) -> list[dict]:
+        extracted = []
+        if not self.root.exists():
+            return extracted
+        files = sorted(self.root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:24]
+        for f in files:
+            info = self._load(f)
+            if info is None:
+                continue
+            row = self._extract(info)
+            if row["status"] == "idle" and not row["title"]:
+                continue
+            row["provider"] = "DSH"
+            extracted.append(row)
+            prev = self._known.get(row["sid"])
+            if prev is None:
+                self._known[row["sid"]] = (row["last_turn"], row["turn_open"])
+                if row["pending"]:
+                    self._notify_need(row)
+            else:
+                prev_turn, prev_open = prev
+                if row["pending"]:
+                    self._notify_need(row)
+                else:
+                    self._notified.pop(row["sid"], None)
+                if (prev_open and not row["turn_open"] and row["last_turn"] >= prev_turn) or (
+                        row["last_turn"] > prev_turn and not row["turn_open"] and row["last_turn"] > 0):
+                    self.finished.emit(dict(row))
+                self._known[row["sid"]] = (row["last_turn"], row["turn_open"])
+        return extracted
+
     def scan(self):
         if self._busy or not cfg.get("agents.enabled", True):
             return
-        if not self.root.exists():
-            self._emit_tasks([])
-            return
         self._busy = True
         try:
-            files = sorted(self.root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:24]
-            extracted = []
-            for f in files:
-                info = self._load(f)
-                if info is None:
-                    continue
-                row = self._extract(info)
-                if row["status"] == "idle" and not row["title"]:
-                    continue
-                extracted.append(row)
-                prev = self._known.get(row["sid"])
-                if prev is None:
-                    self._known[row["sid"]] = (row["last_turn"], row["turn_open"])
-                    if row["pending"]:
-                        self._notify_need(row)
-                else:
-                    prev_turn, prev_open = prev
-                    if row["pending"]:
-                        self._notify_need(row)
-                    else:
-                        self._notified.pop(row["sid"], None)
-                    if (prev_open and not row["turn_open"] and row["last_turn"] >= prev_turn) or (
-                            row["last_turn"] > prev_turn and not row["turn_open"] and row["last_turn"] > 0):
-                        self.finished.emit(dict(row))
-                    self._known[row["sid"]] = (row["last_turn"], row["turn_open"])
+            self._discover_tools()
+            dsh = self._dsh_rows()
+            codex = self._codex_rows()
+            claude = self._claude_rows()
+            self.providers = {"DSH": len(dsh), "Codex": len(codex), "Claude Code": len(claude)}
             order = {"need": 0, "working": 1, "done": 2, "idle": 3}
-            extracted.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
-            self._emit_tasks(extracted[:8])
+            selected = []
+            for rows in (dsh, codex, claude):
+                rows.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
+                selected.extend(rows[:4])
+            selected.sort(key=lambda r: (order.get(r["status"], 9), -r["updated"]))
+            self._emit_tasks(selected[:12])
         finally:
             self._busy = False
 

@@ -206,6 +206,7 @@ def main():
     from .ui.pages.insight import PrivacyNoticePage, ProxyNoticePage, ProxyPage, SystemPage
     from .ui.pages.notices import MailNoticePage, AgentNoticePage
     from .ui.pages.agents import AgentPage
+    from .ui.pages.mailaccounts import MailAccountsPage
     from .ui.pages.devices import DeviceBatteryPage
     from .ui.pages.settings import SettingsPage
     from .ui.pages.tools import ClipboardPage, TranslatePage
@@ -254,7 +255,7 @@ def main():
              SystemPage(ctx), DeviceBatteryPage(ctx), ControlsPage(ctx),
              ClipboardPage(ctx), TranslatePage(ctx), UsagePage(ctx), LyricsPage(ctx),
              PrivacyNoticePage(ctx), ProxyNoticePage(ctx), MailNoticePage(ctx), AgentNoticePage(ctx),
-             AgentPage(ctx)]
+             AgentPage(ctx), MailAccountsPage(ctx)]
     ctx.pages = {p.key: p for p in pages}
     # SettingsPage 需要读取 ctx.pages 生成“显示页面”按钮，必须等页面字典建立后再创建
     settings_page = SettingsPage(ctx)
