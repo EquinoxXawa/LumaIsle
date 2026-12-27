@@ -24,42 +24,47 @@ def painter(w: QtWidgets.QWidget) -> QtGui.QPainter:
 
 def paint_glass(p: QtGui.QPainter, r: QtCore.QRectF, rad: float = 14.0, alpha: float = 1.0,
                 accent: QtGui.QColor | None = None, hover: float = 0.0, selected: bool = False):
-    """统一液态玻璃面板：半透明主题染色 + 顶部高光 + 柔光描边。"""
+    """主题专属深色玻璃：底色 / 主题染色 / 柔光 / 边框全部来自当前主题色板。"""
     r = QtCore.QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5)
     path = QtGui.QPainterPath()
     path.addRoundedRect(r, rad, rad)
-    dark = bool(getattr(theme, "dark", True))
-    acc = QtGui.QColor(accent or theme.accent)
     alpha = max(0.0, min(1.0, float(alpha)))
-    # 基础玻璃底：深色偏白雾，浅色偏亮白；带一点主题强调色
-    # 深色下保留足够白雾提高文字可读性，同时仍能透出桌面/壁纸色彩
-    base_a = (38 if dark else 118) * alpha + 26 * hover
-    if selected:
-        base_a += 22
-    base = QtGui.QColor(255, 255, 255, int(max(0, min(220, base_a))))
-    tint = QtGui.QColor(acc)
-    tint.setAlpha(int(max(16, min(95, (30 + 18 * hover + (24 if selected else 0)) * alpha))))
-    # 先叠主题染色，再叠白雾，得到透气的彩色玻璃
+    t_base, t_tint, t_sheen, t_border = theme.glass_colors()
+    acc = QtGui.QColor(accent or theme.accent)
+    base = QtGui.QColor(t_base)
+    base.setAlpha(int(max(0, min(245, t_base.alpha() * (alpha + 0.10 * hover + (0.08 if selected else 0))))))
+    tint = QtGui.QColor(acc if accent is not None else t_tint)
+    if accent is None:
+        tint = QtGui.QColor(t_tint)
+    elif accent is not None:
+        tint = QtGui.QColor(acc); tint.setAlpha(int(max(22, t_tint.alpha() * (1.0 + 0.25 * hover + (0.30 if selected else 0)))))
+    else:
+        tint = QtGui.QColor(t_tint)
+    # 主题染色只做柔和氛围，底色负责可读性，避免整块泛白
     p.save()
     p.setPen(Qt.PenStyle.NoPen)
-    p.fillPath(path, tint)
     p.fillPath(path, base)
+    p.fillPath(path, tint)
+    # 下方主题色返光 + 顶部柔光
     g = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
-    g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((46 if dark else 150) * alpha)))
-    g.setColorAt(0.42, QtGui.QColor(255, 255, 255, int((8 if dark else 40) * alpha)))
-    g.setColorAt(1.0, QtGui.QColor(acc.red(), acc.green(), acc.blue(), int(30 * alpha)))
+    sheen = QtGui.QColor(t_sheen)
+    g.setColorAt(0.0, QtGui.QColor(255, 255, 255, int(sheen.alpha() * 0.85 * alpha)))
+    g.setColorAt(0.42, QtGui.QColor(255, 255, 255, 0))
+    g.setColorAt(1.0, QtGui.QColor(acc.red(), acc.green(), acc.blue(), int((34 if selected else 18) * alpha)))
     p.fillPath(path, QtGui.QBrush(g))
-    # 顶部细高光
+    # 顶部细高光只做一条柔和反光，不大面积刷白
     p.save()
     p.setClipPath(path)
-    hl = QtGui.QLinearGradient(r.left(), r.top(), r.left(), r.top() + min(26.0, r.height() / 2))
-    hl.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((110 if selected else 82) * alpha)))
+    hl = QtGui.QLinearGradient(r.left(), r.top(), r.left(), r.top() + min(18.0, r.height() / 2))
+    hl.setColorAt(0.0, QtGui.QColor(255, 255, 255, int((76 if selected else sheen.alpha()) * alpha)))
     hl.setColorAt(1.0, QtGui.QColor(255, 255, 255, 0))
-    p.fillRect(QtCore.QRectF(r.left(), r.top(), r.width(), min(26.0, r.height() / 2)), QtGui.QBrush(hl))
+    p.fillRect(QtCore.QRectF(r.left(), r.top(), r.width(), min(18.0, r.height() / 2)), QtGui.QBrush(hl))
     p.restore()
-    # 柔光边框
-    border = QtGui.QColor(acc if selected else QtGui.QColor(255, 255, 255))
-    border.setAlpha(int((135 if selected else (76 if dark else 125)) * alpha + 30 * hover))
+    # 边框：选中用主题强调色，否则用主题专属暗玻璃描边
+    border = QtGui.QColor(acc if selected else t_border)
+    if accent is not None and not selected:
+        border = QtGui.QColor(t_border).lighter(108 + int(18 * hover))
+    border.setAlpha(int(max(0, min(235, (t_border.alpha() + (35 if selected else 0) + 24 * hover) * alpha))))
     p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
     p.setPen(QtGui.QPen(border, 1.25 if selected else 1.0))
     p.drawPath(path)

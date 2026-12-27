@@ -110,6 +110,7 @@ PALETTES = {
         "on": "#3b82f6", "up": "#ff5a52", "down": "#35c98e",
         "rim1": (255, 255, 255, 96), "rim2": (165, 180, 255, 46), "outline": (255, 255, 255, 30),
         "menu": ("rgba(36,36,40,240)", "white", "rgba(255,255,255,40)"),
+        "glass": ((14, 18, 42, 172), (124, 92, 255, 44), (255, 255, 255, 40), (150, 140, 255, 72)),
     },
     # 浅色：玻璃底做得更"实"（不透出身后的深色），文字更深，保证股票 / 天气等小字可读
     "light": {
@@ -119,6 +120,7 @@ PALETTES = {
         "on": "#2f6fe0", "up": "#d42c25", "down": "#08875a",
         "rim1": (255, 255, 255, 200), "rim2": (255, 255, 255, 60), "outline": (0, 0, 0, 40),
         "menu": ("rgba(248,248,250,245)", "#14161c", "rgba(0,0,0,18)"),
+        "glass": ((238, 242, 252, 186), (104, 150, 255, 36), (255, 255, 255, 112), (138, 164, 230, 95)),
     },
     # 胭脂撞色：墨黑玻璃 + 胭脂粉 FF7CA2 强调色，正文白色
     "rouge": {
@@ -128,6 +130,7 @@ PALETTES = {
         "on": "#FF7CA2", "on_fg": "#000000", "up": "#FF7CA2", "down": "#5fe0b0",
         "rim1": (255, 124, 162, 170), "rim2": (255, 124, 162, 40), "outline": (0, 0, 0, 140),
         "menu": ("rgba(8,8,10,245)", "white", "rgba(255,124,162,90)"),
+        "glass": ((18, 8, 14, 182), (255, 124, 162, 44), (255, 208, 222, 36), (255, 124, 162, 86)),
     },
     # 晴空渐变：晴空亮蓝 32ABFD → 柔白浅杏 F7EFE1，正文深海军蓝（两端对比度都足够）
     "sky": {
@@ -138,6 +141,7 @@ PALETTES = {
         "on": "#1667c9", "up": "#d42c25", "down": "#06805a",
         "rim1": (255, 255, 255, 210), "rim2": (255, 255, 255, 70), "outline": (12, 32, 56, 60),
         "menu": ("rgba(247,239,225,248)", "#0c2038", "rgba(50,171,253,70)"),
+        "glass": ((224, 242, 255, 184), (50, 171, 253, 40), (255, 255, 255, 122), (62, 150, 232, 115)),
     },
 }
 
@@ -278,6 +282,11 @@ class Theme(QtCore.QObject):
     def menu_qss(self) -> tuple[str, str, str]:
         return self.pal["menu"]
 
+    def glass_colors(self) -> tuple[QtGui.QColor, QtGui.QColor, QtGui.QColor, QtGui.QColor]:
+        """当前主题专属的玻璃配色：底色 / 主题染色 / 顶部柔光 / 边框。"""
+        base, tint, sheen, border = self.pal["glass"]
+        return QtGui.QColor(*base), QtGui.QColor(*tint), QtGui.QColor(*sheen), QtGui.QColor(*border)
+
     def qss_color(self, c: QtGui.QColor) -> str:
         return f"rgba({c.red()},{c.green()},{c.blue()},{c.alpha()})"
 
@@ -385,9 +394,28 @@ PALETTES["brim-dracula"] = {
     "cyan": "#8BE9FD", "pink": "#FF79C6", "orange": "#FFB86C",
     "yellow": "#F1FA8C", "green": "#50FA7B", "red": "#FF5555",
     "purple": "#BD93F9", "secondary": "#BFC4DC", "muted": "#7E84A3",
+    "glass": ((21, 19, 48, 176), (189, 147, 249, 42), (206, 238, 255, 40), (189, 147, 249, 86)),
 }
 for _i, (_tid, _lbl) in enumerate(THEME_NAMES):
     if _tid == "brim-dracula":
         THEME_NAMES[_i] = (_tid, "Brim · Dracula Neon")
+
+# 所有 BrimDeck 主题也由各自的 surface + accent 推导专属玻璃配色。
+for _tid, _pal in PALETTES.items():
+    if "glass" in _pal:
+        continue
+    _t = _pal.get("tint", (30, 34, 68, 150))
+    _acc = QtGui.QColor(_pal.get("on", "#a78bfa"))
+    if _pal.get("dark"):
+        _base = (int(_t[0] * 0.55), int(_t[1] * 0.55), int(_t[2] * 0.65), 172)
+        _sheen = (255, 255, 255, 42)
+        _ba = 86
+    else:
+        _base = (int(_t[0] * 0.30 + 255 * 0.70), int(_t[1] * 0.30 + 255 * 0.70),
+                 int(_t[2] * 0.30 + 255 * 0.70), 184)
+        _sheen = (255, 255, 255, 118)
+        _ba = 128
+    _pal["glass"] = (_base, (_acc.red(), _acc.green(), _acc.blue(), 42), _sheen,
+                     (_acc.red(), _acc.green(), _acc.blue(), _ba))
 
 theme = Theme()
