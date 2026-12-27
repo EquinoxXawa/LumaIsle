@@ -266,12 +266,17 @@ class NavBar(QtWidgets.QWidget):
         for i, (key, glyph, label) in enumerate(self.items):
             r = rects[i]
             active = i == self.index
-            # 悬停：极淡的圆
-            if not active and self.hover[i].x > 0.01:
-                c = theme.hover()
-                c.setAlphaF(c.alphaF() * self.hover[i].x * 0.8)
-                p.setBrush(c)
-                p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            # 悬停指示：不再画违和的实心圆，只画一条随弹簧渐显、渐长的
+            # 主题色细短线（与当前项的整条下划线形成主次关系）。
+            hv = clamp(self.hover[i].x, 0.0, 1.0)
+            if not active and hv > 0.005:
+                e = 1.0 - (1.0 - hv) * (1.0 - hv)
+                half = 3.0 + 8.0 * e
+                hc = QtGui.QColor(theme.accent)
+                hc.setAlpha(int(120 * e))
+                p.setPen(QtGui.QPen(hc, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(QtCore.QPointF(r.center().x() - half, r.bottom() - 1.0),
+                           QtCore.QPointF(r.center().x() + half, r.bottom() - 1.0))
             a = 1.0 if active else 0.55 + 0.4 * self.hover[i].x
             p.setFont(icon_font(15))
             p.setPen(theme.accent.lighter(125) if active else theme.text(a))
