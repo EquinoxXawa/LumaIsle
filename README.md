@@ -5,7 +5,7 @@
 > 作者：[EquinoxX](https://github.com/EquinoxXawa) · 项目地址：[EquinoxXawa/LumaIsle](https://github.com/EquinoxXawa/LumaIsle)
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="860" alt="LumaIsle 主页">
+  <img src="docs/screenshots/live/home.jpg" width="860" alt="LumaIsle 主页">
 </p>
 
 LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊，鼠标靠近后带弹簧回弹展开成完整的桌面控制中心。它把音乐歌词、隐私提醒、系统监控、消息中心、邮箱托管、本地 Agent 任务监控、实时字幕、剪贴板、行情天气、设备电量与常用控制集中在一个不打扰桌面的悬浮面板里。
@@ -80,24 +80,24 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
 以下截图均来自本机实际运行的 LumaIsle：临时使用无文字深色背景隔离桌面，只截取灵动岛窗口区域；剪贴板页面使用示例文本，邮箱页面不加载个人账户，不包含其他应用或个人数据。
 
 <p align="center">
-  <img src="docs/screenshots/compact.jpg" width="420" alt="收起态">
-  <img src="docs/screenshots/lyrics.jpg" width="420" alt="歌词页">
+  <img src="docs/screenshots/live/compact.jpg" width="420" alt="收起态">
+  <img src="docs/screenshots/live/lyrics.jpg" width="420" alt="歌词页">
 </p>
 <p align="center">
-  <img src="docs/screenshots/system.jpg" width="420" alt="系统检测">
-  <img src="docs/screenshots/settings-appearance.jpg" width="420" alt="设置-外观">
+  <img src="docs/screenshots/live/system.jpg" width="420" alt="系统检测">
+  <img src="docs/screenshots/live/settings-appearance.jpg" width="420" alt="设置-外观">
 </p>
 <p align="center">
-  <img src="docs/screenshots/messages.jpg" width="420" alt="消息中心">
-  <img src="docs/screenshots/privacy-alert.jpg" width="420" alt="隐私提醒">
+  <img src="docs/screenshots/live/messages.jpg" width="420" alt="消息中心">
+  <img src="docs/screenshots/live/privacy-alert.jpg" width="420" alt="隐私提醒">
 </p>
 <p align="center">
-  <img src="docs/screenshots/mail-accounts.jpg" width="420" alt="邮箱托管">
-  <img src="docs/screenshots/agents.jpg" width="420" alt="本地 Agent">
+  <img src="docs/screenshots/live/mail-accounts.jpg" width="420" alt="邮箱托管">
+  <img src="docs/screenshots/live/agents.jpg" width="420" alt="本地 Agent">
 </p>
 <p align="center">
-  <img src="docs/screenshots/mail-notice.jpg" width="420" alt="邮件提醒">
-  <img src="docs/screenshots/proxy-notice.jpg" width="420" alt="代理状态提醒">
+  <img src="docs/screenshots/live/mail-notice.jpg" width="420" alt="邮件提醒">
+  <img src="docs/screenshots/live/proxy-notice.jpg" width="420" alt="代理状态提醒">
 </p>
 
 ---
@@ -339,14 +339,14 @@ python .\packaging\build_installer.py --version 1.6.0-hotfix.fix --iscc "C:\Prog
 ## 🖼️ 更多截图
 
 <p align="center">
-  <img src="docs/screenshots/weather.jpg" width="300" alt="天气">
-  <img src="docs/screenshots/network.jpg" width="300" alt="网络">
-  <img src="docs/screenshots/settings-update.jpg" width="300" alt="设置-更新">
+  <img src="docs/screenshots/live/weather.jpg" width="300" alt="天气">
+  <img src="docs/screenshots/live/network.jpg" width="300" alt="网络">
+  <img src="docs/screenshots/live/settings-update.jpg" width="300" alt="设置-更新">
 </p>
 <p align="center">
-  <img src="docs/screenshots/settings-collapse.jpg" width="300" alt="设置-收起">
-  <img src="docs/screenshots/settings-pages.jpg" width="300" alt="设置-页面">
-  <img src="docs/screenshots/settings-advanced.jpg" width="300" alt="设置-高级">
+  <img src="docs/screenshots/live/settings-collapse.jpg" width="300" alt="设置-收起">
+  <img src="docs/screenshots/live/settings-pages.jpg" width="300" alt="设置-页面">
+  <img src="docs/screenshots/live/settings-advanced.jpg" width="300" alt="设置-高级">
 </p>
 
 ---

@@ -4,13 +4,13 @@
 
 LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。窗口默认置顶、无边框并尽量不抢焦点；收起时是一条贴在屏幕边缘的胶囊，鼠标悬停后弹性展开为 640 逻辑像素宽的面板。
 
-本文档描述当前版本的界面布局、页面清单、交互方式和截图。截图为当前版本 LumaIsle 在本机实际运行时截取，临时使用无文字深色背景隔离桌面，仅保留 LumaIsle 窗口区域；剪贴板页面使用示例文本、邮箱页面不加载个人账户。图片位于 [`docs/screenshots`](screenshots/)。
+本文档描述当前版本的界面布局、页面清单、交互方式和截图。截图为当前版本 LumaIsle 在本机实际运行时截取，临时使用无文字深色背景隔离桌面，仅保留 LumaIsle 窗口区域；剪贴板页面使用示例文本、邮箱页面不加载个人账户。图片位于 [`docs/screenshots`](screenshots/live/)。
 
 ---
 
 ## 1. 收起态
 
-<p align="center"><img src="screenshots/compact.jpg" width="760" alt="收起态"></p>
+<p align="center"><img src="screenshots/live/compact.jpg" width="760" alt="收起态"></p>
 
 收起态默认启用**自动场景**：按“隐私警示 → 音乐歌词 → 临时通知 → 空闲场景”的优先级自动切换。可用鼠标滚轮在灵动岛上手动切换，覆盖自动场景一段时间（默认 30 秒）。
 
@@ -32,7 +32,7 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 
 ## 2. 展开态外壳与导航
 
-<p align="center"><img src="screenshots/home.jpg" width="860" alt="展开态主页"></p>
+<p align="center"><img src="screenshots/live/home.jpg" width="860" alt="展开态主页"></p>
 
 - 展开动画：120–460ms 弹簧缓动，内容跟随液体外形裁剪。
 - 顶部为水平导航栏：图标 + 当前页胶囊标签；当项目较多时自动收缩间距。
@@ -87,50 +87,50 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 ## 4. 页面截图
 
 ### 主页
-<p align="center"><img src="screenshots/home.jpg" width="760" alt="主页"></p>
+<p align="center"><img src="screenshots/live/home.jpg" width="760" alt="主页"></p>
 
 ### 消息中心
-<p align="center"><img src="screenshots/messages.jpg" width="760" alt="消息中心"></p>
+<p align="center"><img src="screenshots/live/messages.jpg" width="760" alt="消息中心"></p>
 
 ### 天气
-<p align="center"><img src="screenshots/weather.jpg" width="760" alt="天气"></p>
+<p align="center"><img src="screenshots/live/weather.jpg" width="760" alt="天气"></p>
 
 ### 网络代理
-<p align="center"><img src="screenshots/network.jpg" width="760" alt="网络代理"></p>
+<p align="center"><img src="screenshots/live/network.jpg" width="760" alt="网络代理"></p>
 
 ### 系统检测
-<p align="center"><img src="screenshots/system.jpg" width="760" alt="系统检测"></p>
+<p align="center"><img src="screenshots/live/system.jpg" width="760" alt="系统检测"></p>
 
 ### 控制中心
-<p align="center"><img src="screenshots/controls.jpg" width="760" alt="控制中心"></p>
+<p align="center"><img src="screenshots/live/controls.jpg" width="760" alt="控制中心"></p>
 
 ### 剪贴板与文件暂存
-<p align="center"><img src="screenshots/clipboard.jpg" width="760" alt="剪贴板"></p>
+<p align="center"><img src="screenshots/live/clipboard.jpg" width="760" alt="剪贴板"></p>
 
 ### 实时翻译
-<p align="center"><img src="screenshots/translate.jpg" width="760" alt="实时翻译"></p>
+<p align="center"><img src="screenshots/live/translate.jpg" width="760" alt="实时翻译"></p>
 
 ### 歌词页
-<p align="center"><img src="screenshots/lyrics.jpg" width="760" alt="歌词页"></p>
+<p align="center"><img src="screenshots/live/lyrics.jpg" width="760" alt="歌词页"></p>
 
 ### 设备电量
-<p align="center"><img src="screenshots/devices.jpg" width="760" alt="设备电量"></p>
+<p align="center"><img src="screenshots/live/devices.jpg" width="760" alt="设备电量"></p>
 
 ### 邮箱托管
-<p align="center"><img src="screenshots/mail-accounts.jpg" width="760" alt="邮箱托管"></p>
+<p align="center"><img src="screenshots/live/mail-accounts.jpg" width="760" alt="邮箱托管"></p>
 
 ### 本地 Agent 任务
-<p align="center"><img src="screenshots/agents.jpg" width="760" alt="本地 Agent"></p>
+<p align="center"><img src="screenshots/live/agents.jpg" width="760" alt="本地 Agent"></p>
 
 ---
 
 ## 5. 设置控制中心
 
-<p align="center"><img src="screenshots/settings-appearance.jpg" width="760" alt="设置-外观"></p>
+<p align="center"><img src="screenshots/live/settings-appearance.jpg" width="760" alt="设置-外观"></p>
 
-<p align="center"><img src="screenshots/settings-collapse.jpg" width="760" alt="设置-收起"></p>
+<p align="center"><img src="screenshots/live/settings-collapse.jpg" width="760" alt="设置-收起"></p>
 
-<p align="center"><img src="screenshots/settings-update.jpg" width="760" alt="设置-更新"></p>
+<p align="center"><img src="screenshots/live/settings-update.jpg" width="760" alt="设置-更新"></p>
 
 七标签页（点击顶部胶囊切换）：
 
@@ -181,17 +181,17 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
    - 退出
    - 关于：LumaIsle · 光屿桌面控制中心，参考 BrimDeck (Apache-2.0) 视觉结构
 
-<p align="center"><img src="screenshots/settings-lyrics.jpg" width="760" alt="设置-歌词"></p>
-<p align="center"><img src="screenshots/settings-privacy.jpg" width="760" alt="设置-隐私"></p>
-<p align="center"><img src="screenshots/mail-notice.jpg" width="760" alt="邮件提醒"></p>
-<p align="center"><img src="screenshots/proxy-notice.jpg" width="760" alt="代理状态提醒"></p>
-<p align="center"><img src="screenshots/agent-notice.jpg" width="760" alt="Agent 任务提醒"></p>
+<p align="center"><img src="screenshots/live/settings-lyrics.jpg" width="760" alt="设置-歌词"></p>
+<p align="center"><img src="screenshots/live/settings-privacy.jpg" width="760" alt="设置-隐私"></p>
+<p align="center"><img src="screenshots/live/mail-notice.jpg" width="760" alt="邮件提醒"></p>
+<p align="center"><img src="screenshots/live/proxy-notice.jpg" width="760" alt="代理状态提醒"></p>
+<p align="center"><img src="screenshots/live/agent-notice.jpg" width="760" alt="Agent 任务提醒"></p>
 
 ---
 
 ## 6. 隐私提示界面
 
-<p align="center"><img src="screenshots/privacy-alert.jpg" width="760" alt="隐私提示"></p>
+<p align="center"><img src="screenshots/live/privacy-alert.jpg" width="760" alt="隐私提示"></p>
 
 - 检测范围：麦克风、摄像头、屏幕共享（`graphicsCaptureProgrammatic`）、屏幕录制（`graphicsCaptureWithoutBorder`）。
 - 视觉：左侧大型警示图标、警告色标题、细分项（麦克风（设备）/摄像头（设备）/屏幕共享/录制（设备））与正在使用的应用。
@@ -218,7 +218,7 @@ LumaIsle/
 │  ├─ live/                    实时字幕本地识别流水线（移植自 YishengTranslator）
 │  └─ learn/                   单词本与 Anki 同步
 ├─ assets/brand/               LumaIsle 图标源文件与多尺寸 png / ico
-├─ docs/                       界面说明 docs/UI.md 与 screenshots/
+├─ docs/                       界面说明 docs/UI.md 与 screenshots/live/
 ├─ packaging/                  Inno Setup 构建脚本与安装向导外壳
 ├─ third_party/BrimDeck/       BrimDeck 参考源码（Apache-2.0）
 ├─ config.example.json         完整示例配置
