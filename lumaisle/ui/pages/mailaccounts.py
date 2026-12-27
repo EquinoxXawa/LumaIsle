@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import webbrowser
+import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -35,6 +36,9 @@ class MailAccountsPage(Page):
         self._accounts: list[dict] = []
         self._sel = 0
         self._labels: list[QtWidgets.QLabel] = []
+        sig = getattr(ctx.mailcheck, "checked", None)
+        if sig is not None:
+            sig.connect(self._on_checked)
 
         self.cb_provider = QtWidgets.QComboBox()
         self.cb_provider.addItems([p[0] for p in PROVIDERS])
@@ -212,11 +216,32 @@ class MailAccountsPage(Page):
         cfg.set("mail.imap", accts, save=True)
         self.refresh()
         self.e_pass.clear()
-        self.l_status.setText("已加密保存并开始托管，正在检查未读邮件…")
+        self.l_status.setText("已加密保存并开始托管，正在后台检查未读邮件…")
         try:
             self.ctx.mailcheck.check()
         except Exception:  # noqa: BLE001
             pass
+
+    def _on_checked(self, summary: dict):
+        """MailCheckService 后台检查完成后回到主线程更新状态文字。"""
+        results = list((summary or {}).get("results") or [])
+        if (summary or {}).get("empty"):
+            self.l_status.setText("尚未配置可用邮箱账户。")
+            return
+        if not results:
+            return
+        lines = []
+        for r in results:
+            user = str(r.get("user") or "邮箱")
+            if r.get("error"):
+                lines.append(f"{user}：连接失败（{r['error'][:70]}）")
+            else:
+                n = int(r.get("unread") or 0)
+                lines.append(f"{user}：未读 {n} 封" if n else f"{user}：暂无未读邮件")
+        if (summary or {}).get("thunderbird"):
+            lines.append("Thunderbird 正在运行，本轮仅检查不重复提醒")
+        stamp = time.strftime("%H:%M:%S", time.localtime(float((summary or {}).get("time") or time.time())))
+        self.l_status.setText(f"检查完成 {stamp} · " + "；".join(lines))
 
     def _delete(self):
         if not self._accounts:

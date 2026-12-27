@@ -53,6 +53,7 @@ def thunderbird_running() -> bool:
 class MailCheckService(QtCore.QObject):
     new_mail = QtCore.Signal(str, int)        # 账户, 新邮件数
     new_mail_detail = QtCore.Signal(dict)     # 账户/发件人/主题/新邮件数
+    checked = QtCore.Signal(dict)             # 本轮检查结果（后台完成后回到主线程）
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -94,10 +95,13 @@ class MailCheckService(QtCore.QObject):
 
     def check(self):
         accts = self._accounts()
-        if self._busy or not accts:
+        if self._busy:
+            return
+        if not accts:
+            self.checked.emit({"results": [], "empty": True, "time": time.time()})
             return
         self._busy = True
-        run_bg(self._check_all, accts, on_done=self._done, on_error=lambda e: setattr(self, "_busy", False))
+        run_bg(self._check_all, accts, on_done=self._done, on_error=self._check_failed)
 
     @staticmethod
     def _decode_header(value) -> str:
@@ -151,18 +155,26 @@ class MailCheckService(QtCore.QObject):
         for a in accts:
             try:
                 uids, meta = self._unseen(a)
-                out.append((a["user"], uids, meta))
+                out.append((a["user"], uids, meta, ""))
             except Exception as e:  # noqa: BLE001
                 print(f"IMAP 检查失败 {a.get('host')}: {str(e)[:80]}")
-                out.append((a["user"], None, {}))
+                out.append((a["user"], None, {}, str(e)[:160] or e.__class__.__name__))
         return out
+
+    def _check_failed(self, error):
+        self._busy = False
+        self.checked.emit({"results": [{"user": "", "error": str(error)[:160], "unread": 0}],
+                           "error": str(error)[:160], "time": time.time()})
 
     def _done(self, res):
         self._busy = False
         tb = thunderbird_running()
-        for user, uids, meta in res:
+        summary = []
+        for user, uids, meta, err in res:
             if uids is None:
+                summary.append({"user": user, "error": err or "连接失败", "unread": 0})
                 continue
+            summary.append({"user": user, "unread": len(uids), "error": ""})
             first = user not in self._known
             new = uids - self._known.get(user, set())
             self._known[user] = uids
@@ -178,6 +190,7 @@ class MailCheckService(QtCore.QObject):
                         "subject": info.get("subject", ""),
                         "count": len(new),
                     })
+        self.checked.emit({"results": summary, "empty": False, "thunderbird": tb, "time": time.time()})
 
 
 _ = (time, traceback)
