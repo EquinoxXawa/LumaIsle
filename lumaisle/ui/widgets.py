@@ -599,6 +599,26 @@ class Sparkline(QtWidgets.QWidget, Themed):
         p.drawPath(path)
 
 
+class FlatRow(QtWidgets.QWidget, Themed):
+    """无卡片列表行：透明底 + 单条细分隔线，用于设置页分组列表。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMinimumHeight(36)
+        self._hook_theme()
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        c = QtGui.QColor(theme.text(1.0))
+        c.setAlpha(26)
+        p.setPen(QtGui.QPen(c, 1.0))
+        y = self.height() - 0.5
+        p.drawLine(QtCore.QPointF(12.0, y), QtCore.QPointF(self.width() - 12.0, y))
+        p.end()
+
+
 class Card(QtWidgets.QFrame, Themed):
     """轻卡片：极淡的白色圆角底（无描边、无分割线）。"""
     def __init__(self, parent=None, radius: float = 18, alpha: float = 1.0):

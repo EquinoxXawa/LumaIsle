@@ -256,20 +256,16 @@ class NavBar(QtWidgets.QWidget):
     def paintEvent(self, e):
         p = painter(self)
         rects = self._rects()
-        # 当前项底块：半透明白色圆角
+        # 无胶囊导航：当前项只留克制的底部指示线，让面板玻璃真正透出来
         ar = rects[self.index]
-        p.setPen(Qt.PenStyle.NoPen)
-        glow = QtGui.QColor(theme.accent)
-        glow.setAlphaF(0.14)
-        p.setBrush(glow)
-        p.drawRoundedRect(ar.adjusted(-1.0, -1.0, 1.0, 1.0), ar.height() / 2 + 1.0, ar.height() / 2 + 1.0)
-        pill = QtGui.QLinearGradient(ar.topLeft(), ar.bottomRight())
-        c1 = theme.active_pill()
-        c2 = QtGui.QColor(c1).lighter(108)
-        pill.setColorAt(0.0, c2)
-        pill.setColorAt(1.0, c1)
-        p.setBrush(QtGui.QBrush(pill))
-        p.drawRoundedRect(ar, ar.height() / 2, ar.height() / 2)
+        line_y = ar.bottom() - 1.0
+        ucol = QtGui.QColor(theme.accent)
+        ug = QtGui.QLinearGradient(ar.center().x() - 16, 0, ar.center().x() + 16, 0)
+        c0 = QtGui.QColor(ucol); c0.setAlpha(0)
+        c1 = QtGui.QColor(ucol)
+        ug.setColorAt(0.0, c0); ug.setColorAt(0.5, c1); ug.setColorAt(1.0, c0)
+        p.setPen(QtGui.QPen(QtGui.QBrush(ug), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QtCore.QPointF(ar.center().x() - 14, line_y), QtCore.QPointF(ar.center().x() + 14, line_y))
         for i, (key, glyph, label) in enumerate(self.items):
             r = rects[i]
             active = i == self.index
@@ -281,7 +277,7 @@ class NavBar(QtWidgets.QWidget):
                 p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
             a = 1.0 if active else 0.55 + 0.4 * self.hover[i].x
             p.setFont(icon_font(15))
-            p.setPen(theme.pill_text() if active else theme.text(a))
+            p.setPen(theme.accent.lighter(125) if active else theme.text(a))
             p.save()
             sc = 1.0 if active else 1.0 + 0.06 * clamp(self.hover[i].x, 0.0, 1.0)
             gx, gy = r.x() + ICON_W / 2.0, r.center().y()
@@ -297,7 +293,7 @@ class NavBar(QtWidgets.QWidget):
                 p.save()
                 p.setClipRect(r.adjusted(0, 0, -4, 0))
                 p.setFont(self.font_)
-                p.setPen(theme.pill_text(prog))
+                p.setPen(QtGui.QColor(theme.accent.red(), theme.accent.green(), theme.accent.blue(), int(255 * prog)))
                 p.drawText(QtCore.QRectF(r.x() + ICON_W - 4, r.y(), extra + 8, r.height()),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
                 p.restore()

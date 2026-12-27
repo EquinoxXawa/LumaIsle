@@ -11,7 +11,7 @@ from ...core.version import APP_VERSION, RELEASES_URL
 from ...services.privacy import friendly_app
 from ..compact import LYRIC_SIZE_DEFAULT, LYRIC_SIZE_MAX, LYRIC_SIZE_MIN
 from ..theme import G, W, THEME_NAMES, theme
-from ..widgets import Card, Label, LineEdit, PillButton, ScrollArea, Slider, hbox, vbox
+from ..widgets import Card, FlatRow, Label, LineEdit, PillButton, ScrollArea, Slider, hbox, vbox
 from .base import Page
 
 
@@ -149,7 +149,7 @@ class SettingsPage(Page):
 
     # ---------------- helpers ----------------
     def _row(self, title: str, right: QtWidgets.QWidget):
-        card = Card(radius=16)
+        card = FlatRow()
         card.setLayout(hbox(Label(title, 11.5, W.DemiBold), None, right,
                             spacing=8, margins=(14, 6, 12, 6)))
         self._filter_rows.append((card, title))
@@ -204,7 +204,7 @@ class SettingsPage(Page):
         self.glass_val = Label("", 10.5, level=2, num=True)
         self.glass_slider.moved.connect(lambda v: self._set_glass_opacity(v, False))
         self.glass_slider.released.connect(lambda v: self._set_glass_opacity(v, True))
-        row_glass = Card(radius=14)
+        row_glass = FlatRow()
         row_glass.setLayout(hbox(Label("半透明玻璃", 11.5, W.DemiBold), (self.glass_slider, 1),
                                  self.glass_val, spacing=8, margins=(12, 4, 10, 4)))
         self.b_shape = self._btn("切换", self._cycle_shape)
@@ -240,7 +240,7 @@ class SettingsPage(Page):
         self.lyric_val = Label("", 10.5, level=2, num=True)
         self.lyric_slider.moved.connect(lambda v: self._set_lyric_size(v, False))
         self.lyric_slider.released.connect(lambda v: self._set_lyric_size(v, True))
-        row_size = Card(radius=14)
+        row_size = FlatRow()
         row_size.setLayout(hbox(Label("歌词字号", 11.5, W.DemiBold), (self.lyric_slider, 1), self.lyric_val,
                                 spacing=8, margins=(12, 4, 10, 4)))
         btn_minus = self._btn("提前 0.5s", lambda: self._add_lyric_offset(-500))
@@ -354,7 +354,7 @@ class SettingsPage(Page):
         w = QtWidgets.QWidget()
         self.lifecycle_status = Label("服务状态：读取中…", 10.5, level=2, wrap=True)
         self.b_retry_services = self._btn("重试异常服务", self._retry_services)
-        svc = Card(radius=14)
+        svc = FlatRow()
         svc.setLayout(vbox(Label("后台服务状态", 11.5, W.DemiBold), self.lifecycle_status,
                            hbox(None, self.b_retry_services), spacing=6, margins=(12, 8, 10, 8)))
         self._filter_rows.append((svc, "后台服务状态 服务"))
@@ -406,7 +406,7 @@ class SettingsPage(Page):
         self.b_update_skip = self._btn("忽略此版本", self._skip_update)
         for b in (self.b_update_download, self.b_update_install, self.b_update_skip):
             b.hide()
-        upd = Card(radius=14)
+        upd = FlatRow()
         upd.setLayout(vbox(
             hbox(Label("版本与更新", 11.5, W.DemiBold), self.v_version, None, self.b_update_check, spacing=8),
             self.update_status,
