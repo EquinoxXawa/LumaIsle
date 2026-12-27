@@ -1,78 +1,95 @@
 # -*- coding: utf-8 -*-
-"""灵动岛邮箱账户管理：在岛内登录并托管多个 IMAP 邮箱。"""
+"""灵动岛邮箱托管：下拉选服务商 → 自动配置 → 一键保存；凭据用 DPAPI 加密。"""
 from __future__ import annotations
+
+import webbrowser
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ...core.config import cfg
+from ...core.secret import protect
 from ..theme import G, W, theme, ui_font
 from ..widgets import LineEdit, PillButton, hbox, paint_glass, vbox
 from .base import Page
 
+# name, imap host, port, 授权码/应用密码页面, 字段标签
 PROVIDERS = [
-    ("QQ邮箱", "imap.qq.com", 993, "QQ邮箱需在网页版设置 → 账户中开启 IMAP 并使用授权码"),
-    ("163邮箱", "imap.163.com", 993, "163 需开启 IMAP 并使用客户端授权密码"),
-    ("126邮箱", "imap.126.com", 993, "126 需开启 IMAP 并使用客户端授权密码"),
-    ("Gmail", "imap.gmail.com", 993, "Gmail 需开启两步验证并使用应用专用密码"),
-    ("Outlook", "outlook.office365.com", 993, "Outlook / Microsoft 365 需使用应用密码"),
-    ("iCloud", "imap.mail.me.com", 993, "iCloud 需使用 App 专用密码"),
-    ("自定义 IMAP", "", 993, "填写你的 IMAP 服务器地址与端口"),
+    ("QQ邮箱", "imap.qq.com", 993, "https://mail.qq.com/", "授权码"),
+    ("163邮箱", "imap.163.com", 993, "https://mail.163.com/", "授权码"),
+    ("126邮箱", "imap.126.com", 993, "https://mail.126.com/", "授权码"),
+    ("Gmail", "imap.gmail.com", 993, "https://myaccount.google.com/apppasswords", "应用专用密码"),
+    ("Outlook", "outlook.office365.com", 993, "https://account.microsoft.com/security", "应用密码"),
+    ("iCloud", "imap.mail.me.com", 993, "https://appleid.apple.com/account/manage", "App 专用密码"),
+    ("自定义 IMAP", "", 993, "", "IMAP 密码"),
 ]
+DOMAINS = {"qq.com": 0, "foxmail.com": 0, "163.com": 1, "126.com": 2, "gmail.com": 3,
+           "outlook.com": 4, "hotmail.com": 4, "live.com": 4, "msn.com": 4,
+           "icloud.com": 5, "me.com": 5, "mac.com": 5}
 
 
 class MailAccountsPage(Page):
-    key, glyph, title, height = "mail_accounts", G.MAIL, "邮箱", 430
+    key, glyph, title, height = "mail_accounts", G.MAIL, "邮箱", 418
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self._provider = 0
         self._accounts: list[dict] = []
         self._sel = 0
-        self._bg = QtWidgets.QWidget(self)
-        self._bg.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._labels: list[QtWidgets.QLabel] = []
 
-        self.b_provider = PillButton("QQ邮箱", G.MAIL, height=30)
-        self.b_provider.clicked.connect(self._next_provider)
+        self.cb_provider = QtWidgets.QComboBox()
+        self.cb_provider.addItems([p[0] for p in PROVIDERS])
+        self.cb_provider.setFixedHeight(32)
+        self.cb_provider.setFont(ui_font(12))
+        self.cb_provider.currentIndexChanged.connect(self._provider_changed)
+
         self.e_user = LineEdit("邮箱地址，例如 name@qq.com")
-        self.e_pass = LineEdit("授权码 / 应用专用密码（不是登录密码）")
+        self.e_pass = LineEdit("授权码 / 应用专用密码")
         self.e_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.e_name = LineEdit("账户备注（可选，例如 工作邮箱）")
+        self.e_name = LineEdit("账户备注（可选）")
         self.e_host = LineEdit("IMAP 服务器")
         self.e_port = LineEdit("993")
-        self.e_port.setFixedWidth(80)
+        self.e_port.setFixedWidth(78)
         for e in (self.e_user, self.e_pass, self.e_name, self.e_host, self.e_port):
             e.focus_wanted.connect(self.want_focus)
-        self.b_save = PillButton("保存并托管", G.CHECK, height=30, primary=True)
+        self.e_user.editingFinished.connect(self._detect_provider)
+
+        self.b_auth = PillButton("获取授权码", G.GLOBE, height=30)
+        self.b_auth.clicked.connect(self._open_auth_page)
+        self.b_adv = PillButton("高级设置", G.SLIDERS, height=30)
+        self.b_adv.clicked.connect(self._toggle_adv)
+        self._adv_open = False
+        self.b_save = PillButton("一键保存并托管", G.CHECK, height=30, primary=True)
         self.b_save.clicked.connect(self._save)
-        self.b_del = PillButton("删除账户", G.TRASH, height=30)
-        self.b_del.clicked.connect(self._delete)
         self.b_pick = PillButton("已有账户", G.MAIL, height=30)
         self.b_pick.clicked.connect(self._next_account)
-        self.l_status = QtWidgets.QLabel("")
+        self.b_del = PillButton("删除账户", G.TRASH, height=30)
+        self.b_del.clicked.connect(self._delete)
+        self.l_status = QtWidgets.QLabel("选择服务商，输入邮箱和授权码即可；服务器地址会自动配置。")
         self.l_status.setFont(ui_font(10.5))
         self.l_status.setWordWrap(True)
 
-        def row(label: str, *widgets):
+        def row(label, *ws, gap=6):
             lab = QtWidgets.QLabel(label)
             lab.setFixedWidth(66)
             lab.setFont(ui_font(11))
-            lab.setStyleSheet("background:transparent;")
             self._labels.append(lab)
-            return hbox(lab, *widgets, spacing=6)
+            return hbox(lab, *ws, spacing=gap)
 
-        self._labels = []
+        self.row_pass = row("授权码", self.e_pass, self.b_auth, gap=6)
+        self.row_host = row("服务器", self.e_host, self.e_port)
+        self.row_port = self.e_port
         lay = vbox(
-            row("服务商", self.b_provider),
+            row("服务商", self.cb_provider, self.b_adv),
             row("邮箱", self.e_user),
-            row("授权码", self.e_pass),
+            self.row_pass,
             row("备注", self.e_name),
-            row("服务器", self.e_host, self.e_port),
+            self.row_host,
             hbox(self.b_save, self.b_pick, self.b_del, None),
             self.l_status,
-            None, spacing=7, margins=(20, 66, 20, 14))
+            None, spacing=7, margins=(20, 64, 20, 14))
         self.setLayout(lay)
-        theme.changed.connect(self._style)
+        self._provider_changed(0)
         self._style()
-        self._apply_provider()
         self.refresh()
 
     def _style(self):
@@ -80,62 +97,81 @@ class MailAccountsPage(Page):
         for lab in self._labels:
             lab.setStyleSheet(f"color:{fg};background:transparent;")
         self.l_status.setStyleSheet(f"color:{fg};background:transparent;")
+        self.cb_provider.setStyleSheet(
+            f"QComboBox{{background:rgba(255,255,255,20);border:1px solid rgba(255,255,255,35);"
+            f"border-radius:14px;padding:0 12px;color:{theme.qss_color(theme.text())};}}"
+            f"QComboBox QAbstractItemView{{background:#1d2142;color:#fff;selection-background-color:{theme.qss_color(theme.tint())};}}")
+
+    def _idx(self) -> int:
+        return max(0, min(self.cb_provider.currentIndex(), len(PROVIDERS) - 1))
+
+    def _provider_changed(self, idx: int):
+        name, host, port, url, field = PROVIDERS[self._idx()]
+        self.e_host.setText(host)
+        self.e_port.setText(str(port))
+        self._labels[0].setText("授权码" if field == "授权码" else "登录凭据")
+        self.e_pass.setPlaceholderText(f"{field}（{name}：不是邮箱登录密码）")
+        self.b_auth.set_text("获取授权码" if field == "授权码" else "去开启应用密码")
+        self.b_auth.setVisible(bool(url))
+        self._apply_adv()
+
+    def _apply_adv(self):
+        custom = self._idx() == len(PROVIDERS) - 1
+        show = custom or self._adv_open
+        self.row_host.setEnabled(show)
+        for i in range(self.row_host.count()):
+            w = self.row_host.itemAt(i).widget()
+            if w is not None:
+                w.setVisible(show)
+        self.b_adv.set_text("收起高级" if self._adv_open else "高级设置")
+
+    def _toggle_adv(self):
+        self._adv_open = not self._adv_open
+        self._apply_adv()
+
+    def _detect_provider(self):
+        s = self.e_user.text().strip().lower()
+        if "@" not in s:
+            return
+        dom = s.rsplit("@", 1)[-1]
+        if dom in DOMAINS:
+            idx = DOMAINS[dom]
+            if self.cb_provider.currentIndex() != idx:
+                self.cb_provider.setCurrentIndex(idx)
+
+    def _open_auth_page(self):
+        url = PROVIDERS[self._idx()][3]
+        if url:
+            webbrowser.open(url)
+            self.l_status.setText("已打开官方网页：开启 IMAP/IMAP 访问并生成授权码或应用专用密码后，粘贴回此处。")
 
     def _accounts_load(self) -> list[dict]:
-        try:
-            raw = self.ctx.cfg.get("mail.imap") if hasattr(self.ctx, "cfg") else None
-        except Exception:  # noqa: BLE001
-            raw = None
-        if raw is None:
-            from ...core.config import cfg
-            raw = cfg.get("mail.imap")
-        return [dict(a) for a in (raw or []) if isinstance(a, dict)]
-
-    def _accounts_save(self, accounts: list[dict]):
-        try:
-            self.ctx.cfg.set("mail.imap", accounts, save=True)
-        except Exception:  # noqa: BLE001
-            from ...core.config import cfg
-            cfg.set("mail.imap", accounts, save=True)
+        return [dict(a) for a in (cfg.get("mail.imap") or []) if isinstance(a, dict)]
 
     def refresh(self):
         self._accounts = self._accounts_load()
         self._sel = max(0, min(self._sel, max(0, len(self._accounts) - 1)))
-        self.b_del.setEnabled(bool(self._accounts))
-        self._update_buttons()
-
-    def _update_buttons(self):
         if self._accounts:
             a = self._accounts[self._sel]
-            name = a.get("name") or a.get("user") or "未命名"
-            self.b_pick.set_text(f"切换：{name}"[:18])
+            self.b_pick.set_text(f"切换：{a.get('name') or a.get('user')}"[:18])
             self.b_del.setEnabled(True)
         else:
             self.b_pick.set_text("暂无已托管账户")
             self.b_del.setEnabled(False)
 
-    def _apply_provider(self):
-        name, host, port, hint = PROVIDERS[self._provider]
-        self.b_provider.set_text(name)
-        self.e_host.setText(host)
-        self.e_port.setText(str(port))
-        self.e_pass.setPlaceholderText(f"授权码 / 应用专用密码（{hint}）"[:46])
-
-    def _next_provider(self):
-        self._provider = (self._provider + 1) % len(PROVIDERS)
-        self._apply_provider()
-
     def _next_account(self):
-        if self._accounts:
-            self._sel = (self._sel + 1) % len(self._accounts)
-            a = self._accounts[self._sel]
-            self.e_user.setText(str(a.get("user") or ""))
-            self.e_pass.setText(str(a.get("password") or ""))
-            self.e_name.setText(str(a.get("name") or ""))
-            self.e_host.setText(str(a.get("host") or ""))
-            self.e_port.setText(str(a.get("port") or 993))
-            self._update_buttons()
-            self.l_status.setText(f"已选择：{a.get('user', '')} @ {a.get('host', '')}")
+        if not self._accounts:
+            return
+        self._sel = (self._sel + 1) % len(self._accounts)
+        a = self._accounts[self._sel]
+        self.e_user.setText(str(a.get("user") or ""))
+        self.e_name.setText(str(a.get("name") or ""))
+        self.e_host.setText(str(a.get("host") or ""))
+        self.e_port.setText(str(a.get("port") or 993))
+        self.e_pass.clear()
+        self.e_pass.setPlaceholderText("已保存凭据（留空表示不修改）；输入新授权码可更新")
+        self.b_pick.set_text(f"切换：{a.get('name') or a.get('user')}"[:18])
+        self.l_status.setText(f"已选择：{a.get('user', '')} @ {a.get('host', '')}")
 
     def _save(self):
         user = self.e_user.text().strip()
@@ -149,28 +185,34 @@ class MailAccountsPage(Page):
         if not user or "@" not in user:
             self.l_status.setText("请填写完整邮箱地址")
             return
-        if not pwd:
-            self.l_status.setText("请填写授权码 / 应用专用密码（不是邮箱登录密码）")
-            return
         if not host:
-            self.l_status.setText("请填写 IMAP 服务器地址")
+            self.l_status.setText("该服务商未配置 IMAP，请填写服务器地址或联系支持")
             return
         accts = self._accounts_load()
-        for a in accts:
-            if str(a.get("user", "")).lower() == user.lower() and str(a.get("host", "")).lower() == host.lower():
-                a.update({"password": pwd, "name": name or user.split("@")[0], "port": port, "enabled": True})
-                break
-        else:
-            accts.append({"user": user, "password": pwd, "host": host, "port": port,
-                          "name": name or user.split("@")[0], "enabled": True})
-        try:
-            self._accounts_save(accts)
-        except Exception as e:  # noqa: BLE001
-            self.l_status.setText(f"保存失败：{e}")
+        old = next((a for a in accts if str(a.get("user", "")).lower() == user.lower()
+                    and str(a.get("host", "")).lower() == host.lower()), None)
+        if not pwd and not (old and (old.get("password_enc") or old.get("password"))):
+            self.l_status.setText("请填写授权码 / 应用专用密码（不是邮箱登录密码）")
             return
+        if pwd:
+            try:
+                enc = protect(pwd)
+            except Exception as e:  # noqa: BLE001
+                self.l_status.setText(f"凭据加密失败：{e}")
+                return
+        else:
+            enc = str(old.get("password_enc") or old.get("password") or "")
+        item = {"user": user, "host": host, "port": port, "name": name or user.split("@")[0],
+                "password_enc": enc, "enabled": True}
+        if old:
+            old.update(item)
+            old.pop("password", None)
+        else:
+            accts.append(item)
+        cfg.set("mail.imap", accts, save=True)
         self.refresh()
-        self.l_status.setText("已保存并记住该邮箱，正在检查未读邮件…")
-        self.e_pass.setText("")
+        self.e_pass.clear()
+        self.l_status.setText("已加密保存并开始托管，正在检查未读邮件…")
         try:
             self.ctx.mailcheck.check()
         except Exception:  # noqa: BLE001
@@ -181,16 +223,19 @@ class MailAccountsPage(Page):
             return
         a = self._accounts[self._sel]
         user = str(a.get("user", ""))
-        accts = [x for x in self._accounts_load()
-                 if not (str(x.get("user", "")).lower() == user.lower()
-                         and str(x.get("host", "")) == str(a.get("host", "")))]
-        self._accounts_save(accts)
+        host = str(a.get("host", ""))
+        cfg.set("mail.imap", [x for x in self._accounts_load()
+                              if not (str(x.get("user", "")).lower() == user.lower()
+                                      and str(x.get("host", "")) == host)], save=True)
         self.refresh()
         self.l_status.setText(f"已删除：{user}")
 
     def on_show(self):
         super().on_show()
         self.refresh()
+
+    def preferred_height(self) -> int:
+        return self.height
 
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
@@ -201,11 +246,8 @@ class MailAccountsPage(Page):
         p.drawText(18, 30, "邮箱托管")
         p.setFont(ui_font(10.5))
         p.setPen(QtGui.QColor(255, 255, 255, 170))
-        p.drawText(18, 50, f"岛内登录并记住邮箱 · 已托管 {len(self._accounts)} 个账户 · 只读 UID 检查未读邮件")
-        paint_glass(p, QtCore.QRectF(10, 60, w - 20, h - 70), rad=16, alpha=0.55)
+        p.drawText(18, 50, f"分级一键登录 · 已托管 {len(self._accounts)} 个账户 · 只检查未读邮件标题")
+        paint_glass(p, QtCore.QRectF(10, 58, w - 20, h - 66), rad=16, alpha=0.55)
         p.setPen(QtGui.QColor(255, 255, 255, 140))
-        p.drawText(18, h - 8, "授权码只保存在本机 config.json，不读取正文、不标记已读、不打开邮箱客户端")
+        p.drawText(18, h - 8, "凭据使用 Windows DPAPI 加密，仅当前用户可解密；不读取正文、不标记已读")
         p.end()
-
-    def preferred_height(self) -> int:
-        return self.height

@@ -20,6 +20,7 @@ from PySide6 import QtCore
 
 from ..core.bg import run_bg, ui
 from ..core.config import cfg
+from ..core.secret import unprotect
 from .notify import thunderbird_profile
 
 
@@ -74,8 +75,22 @@ class MailCheckService(QtCore.QObject):
         self._timer.stop()
 
     def _accounts(self) -> list[dict]:
-        return [a for a in (cfg.get("mail.imap") or [])
-                if isinstance(a, dict) and a.get("enabled", True) and a.get("password")]
+        out = []
+        for a in (cfg.get("mail.imap") or []):
+            if not isinstance(a, dict) or not a.get("enabled", True):
+                continue
+            pwd = a.get("password") or ""
+            if not pwd and a.get("password_enc"):
+                try:
+                    pwd = unprotect(str(a.get("password_enc")))
+                except Exception:  # noqa: BLE001
+                    pwd = ""
+            if not pwd:
+                continue
+            b = dict(a)
+            b["password"] = pwd
+            out.append(b)
+        return out
 
     def check(self):
         accts = self._accounts()

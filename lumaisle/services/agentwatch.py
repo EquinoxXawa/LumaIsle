@@ -50,6 +50,7 @@ class AgentWatchService(QtCore.QObject):
         self._busy = False
         self.tools: list[str] = []
         self.providers: dict[str, int] = {}
+        self._ext_known: dict[str, str] = {}
 
     def start(self):
         if not cfg.get("agents.enabled", True):
@@ -268,6 +269,11 @@ class AgentWatchService(QtCore.QObject):
             dsh = self._dsh_rows()
             codex = self._codex_rows()
             claude = self._claude_rows()
+            for r in codex + claude:
+                prev = self._ext_known.get(r["sid"])
+                if prev == "working" and r["status"] == "done":
+                    self.finished.emit(dict(r))
+                self._ext_known[r["sid"]] = r["status"]
             self.providers = {"DSH": len(dsh), "Codex": len(codex), "Claude Code": len(claude)}
             order = {"need": 0, "working": 1, "done": 2, "idle": 3}
             selected = []

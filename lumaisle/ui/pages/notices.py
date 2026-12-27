@@ -133,13 +133,15 @@ class AgentNoticePage(NoticePage):
         cwd = str(info.get("cwd") or "")
         task = str(info.get("task") or info.get("summary") or "等待处理")
         pending = int(info.get("pending") or 0)
+        prov = str(info.get("provider") or "DSH")
+        prov = {"DSH": "DSH", "Codex": "Codex", "Claude Code": "Claude Code"}.get(prov, prov)
         if kind == "need":
-            head, kicker, accent, icon = "Agent 需要你处理", "● 本地 Agent · 等待介入", "#F59E0B", G.CHAT
+            head, kicker, accent, icon = f"{prov} 需要你处理", f"● {prov} · 等待你的确认", "#F59E0B", G.CHAT
             line2 = f"待处理事项：{pending} 项" if pending else "等待你的确认或回答"
         else:
-            head, kicker, accent, icon = "Agent 任务已完成", "● 本地 Agent · 任务完成", "#34D399", G.CHECK
+            head, kicker, accent, icon = f"{prov} 已完成任务", f"● {prov} · 任务完成", "#34D399", G.CHECK
             line2 = "任务已结束，可以查看结果"
-        self.set_info(kicker, head, title + (f" · {cwd}" if cwd else ""),
-                      f"任务：{task}", line2,
-                      "本地只读检测 DSH 会话：不会自动修改会话或替你回复。点击此卡片可收起。",
+        self.set_info(kicker, head, f"任务标题：{title}" + (f" · {cwd}" if cwd else ""),
+                      f"内容：{task}", line2,
+                      f"本机 {prov} 任务提醒（只读检测）：不会自动修改会话或代回复。点击此卡片可收起。",
                       accent, icon)

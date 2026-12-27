@@ -211,7 +211,6 @@ def main():
     from .ui.pages.settings import SettingsPage
     from .ui.pages.tools import ClipboardPage, TranslatePage
     from .ui.pages.brim import BrimMessagesPage as MessagesPage
-    from .ui.pages.usage import UsagePage
     from .ui.pages.lyrics_view import LyricsPage
     from .ui.theme import KIND_COLORS, THEME_NAMES, G, theme
     from .ui.widgets import glyph_pixmap
@@ -253,7 +252,7 @@ def main():
 
     pages = [HomePage(ctx), MessagesPage(ctx), StocksPage(ctx), WeatherPage(ctx), ProxyPage(ctx),
              SystemPage(ctx), DeviceBatteryPage(ctx), ControlsPage(ctx),
-             ClipboardPage(ctx), TranslatePage(ctx), UsagePage(ctx), LyricsPage(ctx),
+             ClipboardPage(ctx), TranslatePage(ctx), LyricsPage(ctx),
              PrivacyNoticePage(ctx), ProxyNoticePage(ctx), MailNoticePage(ctx), AgentNoticePage(ctx),
              AgentPage(ctx), MailAccountsPage(ctx)]
     ctx.pages = {p.key: p for p in pages}
