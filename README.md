@@ -8,7 +8,7 @@
   <img src="docs/screenshots/home.jpg" width="860" alt="LumaIsle 主页">
 </p>
 
-LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊，鼠标靠近后带弹簧回弹展开成完整的桌面控制中心。它把音乐歌词、隐私提醒、系统监控、消息中心、实时字幕、剪贴板、行情天气、设备电量与常用控制集中在一个不打扰桌面的悬浮面板里。
+LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊，鼠标靠近后带弹簧回弹展开成完整的桌面控制中心。它把音乐歌词、隐私提醒、系统监控、消息中心、邮箱托管、本地 Agent 任务监控、实时字幕、剪贴板、行情天气、设备电量与常用控制集中在一个不打扰桌面的悬浮面板里。
 
 ---
 
@@ -43,13 +43,26 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
 
 ### 📊 系统监控与网络代理
 - **系统检测**：BrimDeck 风格四列仪表盘，展示 CPU / GPU / 内存 / 网络 / 磁盘 / 电源、隐私占用、设备电量与最高占用进程，带整体健康状态。
-- **网络代理**：Clash Verge 状态卡，显示运行状态、模式、节点、流量、TUN 与系统代理开关，可打开 Clash Verge。
+- **网络代理**：Clash Verge 状态卡，显示运行状态、模式、节点、流量、TUN 与系统代理开关，可打开 Clash Verge；同时提供**通用 Windows 代理 / TUN 检测**，即使 Clash 未运行，也能识别系统代理、WinHTTP、PAC 与虚拟 TUN 网卡（如 Meta Tunnel）。
+- **代理状态提醒**：代理启用或关闭时，灵动岛弹出与隐私提醒同级的蓝色状态卡（系统代理 / TUN / 监听端口），默认展示 3 秒。
 - **设备电量**：只读读取蓝牙 / HID 标准电池报告与 XInput 手柄电量。
 
 ### 💬 消息、行情与天气
 - **消息中心**：汇总 Windows 系统通知中的 QQ / 微信 / 邮件提醒（含发送者与内容摘要），展示未读数量与下载任务。
-- **天气**：多城市当前天气、体感 / 湿度 / 风 / 气压 / 能见度 / 云量 / 日出日落、逐小时与 5 天预报；默认 Open-Meteo 无需 Key。
+- **天气**：多城市当前天气、体感 / 湿度 / 风 / 气压 / 能见度 / 云量 / 日出日落、逐小时与 5 天预报；默认 Open-Meteo 无需 Key。天气请求会绕过失效的系统代理，代理残留时自动直连回退并缓存结果，收起态同步显示日期与天气。
 - **股票**：A 股 / 港股 / 美股自选与分时，搜索添加、右键删除；隐藏股票页会暂停行情与提醒。
+
+### ✉️ 邮箱托管与到达提醒
+- **分级一键登录**：支持 QQ 邮箱、网易 163 / 126、Gmail、Outlook、iCloud 与自定义 IMAP；选择服务商后自动填入服务器和端口，填写应用授权码即可托管。
+- **凭据安全**：授权码使用 Windows DPAPI 加密后保存在本机配置，仅当前 Windows 用户可解密；界面不显示明文。
+- **只读未读检查**：使用 IMAP UID 搜索未读邮件，只解析最新邮件头的发件人与主题，不读取正文、不标记已读；检查完成或失败都会在邮箱页状态行明确反馈。
+- **到达提醒**：新邮件到达时在灵动岛弹出琥珀色提醒卡（发件人 / 主题 / 未读数量），默认展示 3 秒，可在 设置 → 隐私 调整为 1–10 秒。
+
+### 🤖 本地 Agent 任务监控
+- **多工具发现**：只读检索本机运行的 DSH、Codex CLI、Claude Code 会话，并发现 Gemini/Antigravity、GitHub Copilot 等本机 Agent 工具痕迹。
+- **任务状态**：统一归并“需处理 / 进行中 / 已完成”，在 Agent 页面按来源显示任务标题与摘要；扫描在后台线程执行，打开/关闭页面不卡顿。
+- **主动提醒**：Agent 需要确认或任务完成时，在灵动岛弹出提醒卡（显示 Codex / DSH / Claude Code 等来源），默认展示 3 秒，可在 设置 → 隐私 调整。
+- **纯只读**：不会修改任何 Agent 会话，也不会代替你回答或执行操作。
 
 ### 🎛️ 控制中心与效率工具
 - **控制**：音量、亮度、WLAN、蓝牙、麦克风静音、电源模式，以及睡眠 / 锁屏 / 重启 / 关机（需二次确认）。
@@ -75,6 +88,14 @@ LumaIsle（光屿）常驻在屏幕边缘：收起时是一枚液态玻璃胶囊
 <p align="center">
   <img src="docs/screenshots/messages.jpg" width="420" alt="消息中心">
   <img src="docs/screenshots/privacy-alert.jpg" width="420" alt="隐私提醒">
+</p>
+<p align="center">
+  <img src="docs/screenshots/mail-accounts.jpg" width="420" alt="邮箱托管">
+  <img src="docs/screenshots/agents.jpg" width="420" alt="本地 Agent">
+</p>
+<p align="center">
+  <img src="docs/screenshots/mail-notice.jpg" width="420" alt="邮件提醒">
+  <img src="docs/screenshots/proxy-notice.jpg" width="420" alt="代理状态提醒">
 </p>
 
 ---
@@ -121,7 +142,7 @@ python -m venv .venv
 | 左键单击收起态 | 在允许展开时临时展开（长关模式除外） |
 | 鼠标滚轮在顶部导航 | 切换页面 |
 | 鼠标滚轮在收起胶囊 | 切换 时钟/天气、小形象、音乐/歌词、系统监控 视图（自动场景下为临时手动覆盖） |
-| 右键灵动岛 / 托盘 | 打开设置控制中心（外观 / 收起 / 歌词 / 隐私 / 页面 / 高级） |
+| 右键灵动岛 / 托盘 | 打开设置控制中心（外观 / 收起 / 歌词 / 隐私 / 页面 / 更新 / 高级） |
 | 拖动胶囊或导航栏空白 | 跨屏移动并吸附到最近的屏幕边缘（“不可拖动”开启时禁用） |
 | 双击灵动岛 | 不再切换“长关”；展开方式只在 设置 → 外观 修改，避免误触 |
 
@@ -141,9 +162,11 @@ python -m venv .venv
 | 翻译 | 实时字幕、历史、点词查词、单词本 / Anki | [docs/UI.md](docs/UI.md#实时翻译) |
 | 用量 | DeepSeek 余额与 token、Codex 会话与额度 | [docs/UI.md](docs/UI.md#用量统计) |
 | 歌词 | 多行滚动大屏歌词 | [docs/UI.md](docs/UI.md#歌词页) |
-| 设置 | 外观 / 歌词 / 隐私 / 页面 / 高级 | [docs/UI.md](docs/UI.md#设置控制中心) |
+| 邮箱 | IMAP 邮箱托管、分级一键登录、DPAPI 加密凭据、未读检查状态 | [docs/UI.md](docs/UI.md#邮箱托管) |
+| Agent | 本地 DSH / Codex / Claude Code 任务列表与状态 | [docs/UI.md](docs/UI.md#本地-agent-任务) |
+| 设置 | 外观 / 收起 / 歌词 / 隐私 / 页面 / 更新 / 高级 | [docs/UI.md](docs/UI.md#设置控制中心) |
 
-> 隐私提示卡片是内部告警页，不进入导航；检测到麦克风、摄像头、屏幕共享或录制时自动弹出。
+> 隐私提示、代理状态、邮件到达、Agent 提醒卡片都是内部告警页，不进入导航；分别在隐私占用、代理启用/关闭、新邮件到达、Agent 需处理/完成时自动弹出。
 >
 > 默认 `island.hidden_pages` 为空，全部页面可见；隐藏股票页会同时停止行情刷新与提醒。
 
@@ -174,7 +197,7 @@ python -m venv .venv
     "shape": "notch",              // notch / capsule / indicator
     "glass_opacity": 1.0,          // 0.25–1.0
     "draggable": true,             // false = 锁定位置不可拖动
-    "compact_view": "clock",       // clock / pet / music
+    "compact_view": "clock",       // clock / pet / music / monitor
     "exclude_from_capture": false  // true = 不出现在截图/录屏中
   },
   "privacy": {
@@ -191,6 +214,16 @@ python -m venv .venv
     "lyric_offset_ms": 0,
     "lyric_translation": true,
     "lyric_karaoke": true
+  },
+  "mail": {
+    "notice_enabled": true,
+    "notice_duration_ms": 3000
+  },
+  "agents": {
+    "enabled": true,
+    "interval_s": 4,
+    "notice": true,
+    "notice_duration_ms": 3000
   },
   "hotkeys": {
     "toggle": "Ctrl+Alt+I",
@@ -215,21 +248,25 @@ LumaIsle/
 │  │  ├─ config.py             配置默认值与读写
 │  │  ├─ lifecycle.py          ServiceManager 统一服务生命周期 / 自动暂停
 │  │  ├─ theme.py              调色板、字体与 BrimDeck 主题加载
-│  │  └─ comsafe.py            COM 对象销毁线程安全兜底
-│  ├─ services/                媒体、歌词、天气、股票、Clash、通知、
-│  │                          私密检测、设备电量、剪贴板、翻译、用量等服务
+│  │  ├─ version.py            版本号与版本比较
+│  │  ├─ comsafe.py            COM 对象销毁线程安全兜底
+│  │  ├─ secret.py             Windows DPAPI 凭据加密
+│  │  └─ hotfix_loader.py      运行时安全热修复加载器
+│  ├─ services/                媒体、歌词、天气、股票、Clash、通知、邮箱检查、
+│  │                          本地 Agent 监视、更新检查、隐私检测、设备电量、剪贴板、翻译、用量等服务
 │  ├─ ui/
 │  │  ├─ island.py             灵动岛窗口、拖动/吸附/展开/隐私边框
 │  │  ├─ compact.py            收起态绘制、歌词动效、隐私指示
-│  │  ├─ pages/                所有功能页面（home、insight、system、brim、settings 等）
+│  │  ├─ pages/                所有功能页面（home、insight、system、brim、agents、mailaccounts、notices、settings 等）
 │  │  ├─ theme.py / widgets.py / glass.py / shape.py ...
 │  ├─ live/                    实时字幕本地识别 / 翻译流水线
 │  └─ learn/                   日语单词本与 Anki 同步
 ├─ assets/brand/               LumaIsle 图标源文件与多尺寸 png / ico
 ├─ docs/
 │  ├─ UI.md                    界面与交互说明
-│  └─ screenshots/             本机实际运行截图
+│  └─ screenshots/             仅包含 LumaIsle 界面的截图
 ├─ packaging/                  Inno Setup 构建脚本与安装向导
+├─ packaging/release.py        自动递增版本、构建、提交、打 tag、上传 Release
 ├─ third_party/BrimDeck/       BrimDeck 参考源码（Apache-2.0）
 ├─ scripts/                    模型下载等辅助脚本
 ├─ config.example.json         完整示例配置
@@ -246,6 +283,11 @@ LumaIsle/
 - 退出时统一安全停止所有服务。
 
 后台线程、COM 对象与 PowerShell 探测均有缓存 / 退避 / 主线程兜底，避免启动与切换时的卡顿。
+
+### 更新与热修复
+
+- 设置 → 更新：检查 GitHub Releases 最新 `vX.Y.Z`，显示中文更新说明并下载唯一的 custom 安装包；随后后台静默运行安装向导（保留 `config.json` 与 `data/`）并自动重启。
+- 热修复：客户端运行时会读取预发布 Release 中的 `.hotfix.zip` 小补丁（带哈希与版本兼容校验），只需下载修改的 Python 文件，无需重装完整安装包；所有补丁仍需通过版本兼容与哈希校验，不兼容的旧热修复会被自动忽略。
 
 ---
 
@@ -286,6 +328,8 @@ python .\packaging\build_installer.py --version 1.6.0-hotfix.fix --iscc "C:\Prog
 - **不想自动显示音乐 / 不要歌词**：将 `config.json → media.auto_show` / `media.lyrics` 设为 `false`。
 - **蓝牙磁贴灰色**：设备无蓝牙适配器或不支持系统开关，点击会打开系统蓝牙设置。
 - **热键无效**：可能被其他软件占用，在 `config.json → hotkeys` 中更换。
+- **邮箱登录失败**：QQ / 163 / Gmail 等需要使用网页端开启 IMAP 后生成的**应用授权码**，不是邮箱登录密码；保存后邮箱页状态行会显示检查成功或具体 IMAP 登录错误。
+- **Agent 页面没有任务**：只读扫描本机 DSH、Codex CLI 与 Claude Code 的会话/任务记录（以及常见安装工具），其他 Agent 是否出现取决于它是否在本机留下了可识别的会话文件；扫描始终只读，不会接管或改动会话。
 - **屏幕录制触发了隐私提醒**：LumaIsle 只做提示与记录，不会阻止录制，也不会关闭你的录制软件。
 - **隐私提醒需要关闭**：在 设置 → 隐私 中可单独关闭提示音、弹窗、指示灯、呼吸警示框；隐私检测仍可在系统检测页与 24h 历史中查看。
 

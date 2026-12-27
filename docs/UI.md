@@ -65,16 +65,21 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 | 2 | 消息 | `msg` | MESSAGE | 350 | BrimDeck 风格消息中心：全部 / 应用 / 邮件 / QQ·微信筛选、消息列表与详情、未读计数、下载任务 |
 | 3 | 股票 | `stock` | STOCK | 330 | A 股 / 港股 / 美股自选行情与分时，可搜索添加、右键删除（隐藏股票页会暂停行情与提醒） |
 | 4 | 天气 | `weather` | CLOUD | 318 | 多城市当前天气、体感 / 湿度 / 风 / 气压 / 能见度 / 云量 / 日出日落、逐小时和 5 天预报；默认 Open-Meteo，无需 Key |
-| 5 | 网络 | `net` | GLOBE | 226 | Clash Verge 状态卡：运行状态、模式、节点、流量、TUN 与系统代理开关、打开 Clash Verge |
+| 5 | 网络 | `net` | GLOBE | 226 | Clash Verge 状态卡，以及通用 Windows 代理 / TUN 检测：运行状态、模式、节点、流量、TUN 与系统代理开关、打开 Clash Verge / 系统代理设置 |
 | 6 | 系统检测 | `sys` | MONITOR | 386 | BrimDeck 风格四列仪表盘：CPU / GPU / 内存 / 网络 / 磁盘 / 电源，隐私占用，设备电量，最高占用进程；顶部整体健康状态 |
 | 7 | 设备电量 | `devices` | POWER | 214 | 蓝牙 / HID 标准电池报告与 XInput 手柄电量（只读） |
-| 8 | 控制 | `ctl` | SLIDERS | 326 | 音量、亮度、WLAN、蓝牙、麦克风静音、电源模式、睡眠 / 锁屏 / 重启 / 关机（需二次确认） |
+| 8 | 控制 | `ctl` | SLIDERS | 286 | 音量 / 亮度双列滑条、WLAN / 蓝牙等宽卡片、键盘状态、麦克风静音、电源模式、睡眠 / 锁屏 / 重启 / 关机（需二次确认）、截图 / 录屏 / 输出设备 |
 | 9 | 剪贴板 | `clip` | CLIP | 400 / 150 | 剪贴板文字 / 图片历史、文件暂存区、中转箱；点击条目复制 |
 | 10 | 翻译 | `trans` | TRANSLATE | 330 | 文本翻译与实时字幕入口、历史记录、点词查词、单词本与 Anki 同步 |
 | 11 | 用量 | `usage` | PULSE | 330 | DeepSeek API 余额、LumaIsle 翻译 / 字幕累计 token、Codex 最近会话与账户额度 |
-| 12 | 歌词 | `lyrics` | MUSIC | 292 | 多行滚动歌词、逐字高亮、翻译行、自动居中；鼠标滚轮查看时暂停自动滚动 |
-| 13 | 设置 | `settings` | GEAR | 520 | 6 标签控制中心：外观 / 收起 / 歌词 / 隐私 / 页面 / 高级 |
+| 12 | 歌词 | `lyrics` | MUSIC | 300 | 无卡片极简歌词大屏：紧凑头部、逐词渐变高亮、翻译行、多行自动居中与边缘渐隐；滚轮手动查看时暂停自动滚动 |
+| 13 | 邮箱 | `mail_accounts` | MAIL | 448 | 分级一键邮箱托管：服务商下拉与自动识别、应用授权码、DPAPI 加密保存、未读检查状态行 |
+| 14 | Agent | `agents` | CHAT | 430 | 只读汇总 DSH / Codex / Claude Code 任务：需处理 / 进行中 / 已完成，后台异步扫描 |
+| 15 | 设置 | `settings` | GEAR | 520 | 7 标签控制中心：外观 / 收起 / 歌词 / 隐私 / 页面 / 更新 / 高级 |
 | — | 隐私提示 | `privacy_notice` | LIVE | 230 | 内部告警卡，不进入导航；检测到麦克风 / 摄像头 / 屏幕共享或录制时自动弹出 |
+| — | 代理提醒 | `proxy_notice` | GLOBE | 236 | 内部告警卡，不进入导航；代理启用 / 关闭时自动弹出（蓝色主题） |
+| — | 邮件提醒 | `mail_notice` | MAIL | 236 | 内部告警卡，不进入导航；收到新邮件时自动弹出（琥珀主题，默认 3 秒） |
+| — | Agent 提醒 | `agent_notice` | CHAT | 236 | 内部告警卡，不进入导航；Agent 需要处理 / 任务完成时自动弹出，显示来源（默认 3 秒） |
 
 > 默认配置 `hidden_pages: []`，全部页面可见。可在 设置 → 页面 中开 / 关导航页；关闭股票页同时停止行情刷新。
 
@@ -115,13 +120,19 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 ### 设备电量
 <p align="center"><img src="screenshots/devices.jpg" width="760" alt="设备电量"></p>
 
+### 邮箱托管
+<p align="center"><img src="screenshots/mail-accounts.jpg" width="760" alt="邮箱托管"></p>
+
+### 本地 Agent 任务
+<p align="center"><img src="screenshots/agents.jpg" width="760" alt="本地 Agent"></p>
+
 ---
 
 ## 5. 设置控制中心
 
 <p align="center"><img src="screenshots/settings-appearance.jpg" width="760" alt="设置-外观"></p>
 
-六标签页（点击顶部胶囊切换）：
+七标签页（点击顶部胶囊切换）：
 
 1. **外观**
    - 主题：跟随背景自动 / 浅色毛玻璃 / 深色毛玻璃 / 胭脂撞色 / 晴空渐变，以及 `data/brim-themes` 中加载的 BrimDeck 主题（如 Brim · Dracula Neon）
@@ -151,12 +162,18 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
    - 隐私警示弹窗
    - 胶囊隐私指示灯
    - 隐私呼吸警示框
-   - 警示展示时长（如 5.2s）
+   - 警示展示时长（1–10 秒）
+   - 邮件提醒时长（默认 3 秒，1–10 秒可调）
+   - Agent 提醒时长（默认 3 秒，1–10 秒可调）
    - 当前设备状态（麦克风 / 摄像头 / 屏幕共享）
    - 最近 24 小时隐私访问记录（开始 / 结束、设备、应用）
 5. **页面**
    - 动态列出所有导航页，点击切换显示 / 隐藏；页面即时生效
-6. **高级**
+6. **更新**
+   - 当前版本与最新版本检查
+   - 中文更新说明、下载更新 / 忽略此版本
+   - 自动检查更新开关、后台静默更新说明
+7. **高级**
    - 后台服务状态（ServiceManager 快照）
    - 编辑配置 / 重新加载配置
    - 打开数据目录
@@ -166,6 +183,9 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 
 <p align="center"><img src="screenshots/settings-lyrics.jpg" width="760" alt="设置-歌词"></p>
 <p align="center"><img src="screenshots/settings-privacy.jpg" width="760" alt="设置-隐私"></p>
+<p align="center"><img src="screenshots/mail-notice.jpg" width="760" alt="邮件提醒"></p>
+<p align="center"><img src="screenshots/proxy-notice.jpg" width="760" alt="代理状态提醒"></p>
+<p align="center"><img src="screenshots/agent-notice.jpg" width="760" alt="Agent 任务提醒"></p>
 
 ---
 
@@ -178,6 +198,7 @@ LumaIsle（光屿）是常驻 Windows 桌面边缘的液态毛玻璃灵动岛。
 - 行为：**仅提示**。不会关闭应用，也不会阻止屏幕共享或屏幕录制；点击卡片可收起。
 - 配套：收起态右上角脉动指示灯、边缘呼吸警示、提示音、最近 24 小时历史记录。
 - 个人数据、隐私记录均保存在本机 `data/`，不上传。
+- 与隐私提醒同级的内部提示还包括：代理状态提醒（蓝色）、邮件到达提醒（琥珀色）、Agent 任务提醒（蓝绿 / 琥珀色）；都只做提醒，点击卡片可收起。
 
 ---
 
