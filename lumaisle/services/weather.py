@@ -225,7 +225,14 @@ class WeatherService(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         ui(lambda: None)
-        self._client = httpx.Client(timeout=httpx.Timeout(12.0, connect=6.0), follow_redirects=True)
+        # 直连客户端：不读取系统代理。Clash/代理关闭后 Windows 系统代理往往仍残留
+        # 127.0.0.1:7897，导致天气请求被转发到没人监听的本地端口而全部失败。
+        timeout = httpx.Timeout(12.0, connect=6.0)
+        self._client = httpx.Client(timeout=timeout, follow_redirects=True, trust_env=False,
+                                    headers={"User-Agent": "LumaIsle/1.3.9 weather"})
+        # 只有直连失败时才尝试系统/环境代理，兼顾必须走代理的网络环境。
+        self._proxy_client = httpx.Client(timeout=timeout, follow_redirects=True,
+                                          headers={"User-Agent": "LumaIsle/1.3.9 weather"})
         self._busy = False
         self._again = False
         self.last: dict = {}
@@ -234,6 +241,12 @@ class WeatherService(QtCore.QObject):
         self._timer.timeout.connect(self.refresh)
 
     # ---------- 城市列表 ----------
+    def _get(self, url: str, params: dict | None = None):
+        try:
+            return self._client.get(url, params=params)
+        except httpx.TransportError:
+            return self._proxy_client.get(url, params=params)
+
     def cities(self) -> list[dict]:
         cs = cfg.get("weather.cities")
         if isinstance(cs, list) and cs:
@@ -275,8 +288,8 @@ class WeatherService(QtCore.QObject):
         def geo():
             if not key:
                 return self._geocode(query)
-            r = self._client.get("https://api.openweathermap.org/geo/1.0/direct",
-                                 params={"q": query, "limit": 1, "appid": key})
+            r = self._get("https://api.openweathermap.org/geo/1.0/direct",
+                          params={"q": query, "limit": 1, "appid": key})
             r.raise_for_status()
             js = r.json()
             return js[0] if js else None
@@ -327,7 +340,7 @@ class WeatherService(QtCore.QObject):
 
     def _geocode(self, name: str) -> dict | None:
         """Open-Meteo 地理编码（支持中文城市名）-> {lat, lon, country} 或 None。"""
-        r = self._client.get(OM_GEO, params={"name": name, "count": 1, "language": "zh", "format": "json"})
+        r = self._get(OM_GEO, params={"name": name, "count": 1, "language": "zh", "format": "json"})
         r.raise_for_status()
         res = (r.json().get("results") or [])
         if not res:
@@ -342,7 +355,7 @@ class WeatherService(QtCore.QObject):
             if not g:
                 raise ValueError(f"找不到城市：{c.get('name')}")
             lat, lon = g["lat"], g["lon"]
-        r = self._client.get(OM_API, params={
+        r = self._get(OM_API, params={
             "latitude": lat, "longitude": lon, "timezone": "auto", "timeformat": "unixtime",
             "wind_speed_unit": "ms", "forecast_days": 6,
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,"
@@ -359,11 +372,11 @@ class WeatherService(QtCore.QObject):
         if not key:
             return self._fetch_open_meteo(c)
         p = self._params(key, c)
-        r = self._client.get(API + "/weather", params=p)
+        r = self._get(API + "/weather", params=p)
         r.raise_for_status()
         cur = r.json()
         try:
-            r2 = self._client.get(API + "/forecast", params=p)
+            r2 = self._get(API + "/forecast", params=p)
             r2.raise_for_status()
             fc = r2.json()
         except Exception:  # noqa: BLE001

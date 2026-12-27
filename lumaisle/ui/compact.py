@@ -890,6 +890,14 @@ class CompactView:
         p.setPen(theme.text(a))
         txt = time.strftime("%H:%M", now)
         p.drawText(QtCore.QRectF(r.x() + 18, r.y(), 80, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+        # 时钟旁补上日期 / 星期，收起态不再只剩一个孤零零的时间
+        tw = QtGui.QFontMetrics(p.font()).horizontalAdvance(txt)
+        wd = "一二三四五六日"[now.tm_wday]
+        p.setFont(ui_font(11, W.Medium))
+        p.setPen(theme.text3(a))
+        p.drawText(QtCore.QRectF(r.x() + 26 + tw, r.y(), 90, r.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   f"{now.tm_mon}/{now.tm_mday} 周{wd}")
         x = r.right() - 16
         x = self._badges(p, x, cy, a) - 4
         if self.weather:
