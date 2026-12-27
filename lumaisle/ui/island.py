@@ -86,8 +86,15 @@ def _ensure_privacy_chime() -> str:
         return ""
 
 GWL_EXSTYLE = -20
+WS_EX_TOPMOST = 0x00000008
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TRANSPARENT = 0x00000020
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_NOOWNERZORDER = 0x0200
 WM_HOTKEY = 0x0312
 HSHELL_FLASH = 0x8006
 MOD = {"alt": 0x1, "ctrl": 0x2, "control": 0x2, "shift": 0x4, "win": 0x8}
@@ -97,6 +104,9 @@ user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 user32.GetForegroundWindow.restype = wintypes.HWND
@@ -368,6 +378,10 @@ class Island(QtWidgets.QWidget):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
         self.poll = QtCore.QTimer(self, interval=25, timeout=self._poll_hover)
+        # Windows 的 topmost 是“同层内后置顶者胜出”；会议/浏览器等其它置顶窗口会盖住我们。
+        # 低频看门狗只把本窗口重新提到 topmost 层最前，不抢前台焦点。
+        self.topmost_watch = QtCore.QTimer(self, interval=800)
+        self.topmost_watch.timeout.connect(self.ensure_topmost)
         self.lp_timer = QtCore.QTimer(self, singleShot=True, interval=420, timeout=self._long_press)
         self._click_timer = QtCore.QTimer(self, singleShot=True, timeout=self._single_click)
         self.backdrop.ready.connect(self._on_backdrop)
@@ -1575,6 +1589,9 @@ class Island(QtWidgets.QWidget):
         transparent = on
         ex = (ex | WS_EX_TRANSPARENT) if transparent else (ex & ~WS_EX_TRANSPARENT)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex)
+        if self.isVisible():
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
         if on:
             self._rhook.install()
         else:
@@ -1674,6 +1691,7 @@ class Island(QtWidgets.QWidget):
         hwnd = int(self.winId())
         ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
+        self.ensure_topmost()
         self.apply_capture_mode()
         if not self._shell_msg:
             self._shell_msg = user32.RegisterWindowMessageW("SHELLHOOK")
@@ -1684,8 +1702,37 @@ class Island(QtWidgets.QWidget):
         if self.pinned():
             QtCore.QTimer.singleShot(600, self.expand)
         self.poll.start()
+        self.topmost_watch.start()
         self.backdrop.start()
         self._kick()
+
+    def ensure_topmost(self):
+        """强制最高层级置顶（同层最前）。
+
+        Qt 的 WindowStaysOnTopHint 只在创建时设置一次 WS_EX_TOPMOST，
+        之后被其它 topmost 窗口（会议、投屏、其它灵动岛等）压住时不会自动抢回；
+        这里在窗口可见、无模态/弹出窗口时低频重新确认 topmost 并提到同层最前。
+        """
+        try:
+            if not self.isVisible() or self._fs_hidden:
+                return
+            app = QtWidgets.QApplication
+            if app.activePopupWidget() is not None:
+                return
+            modal = app.activeModalWidget()
+            if modal is not None and modal.window() is not self:
+                return
+            hwnd = int(self.winId())
+            if not hwnd:
+                return
+            ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+            flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+            if not (ex & WS_EX_TOPMOST):
+                user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOPMOST)
+                flags |= SWP_FRAMECHANGED
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        except Exception:  # noqa: BLE001
+            pass
 
     def register_hotkeys(self):
         self._hotkeys_attempted = True
@@ -1734,6 +1781,7 @@ class Island(QtWidgets.QWidget):
             self.hide()
         else:
             self.show()
+            self.ensure_topmost()
             self._kick()
 
     def closeEvent(self, e):
