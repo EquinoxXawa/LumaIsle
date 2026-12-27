@@ -256,7 +256,8 @@ class HotfixService(QtCore.QObject):
                     continue
                 for item in release.get("assets") or []:
                     name = str(item.get("name") or "")
-                    if name.lower().endswith(".hotfix.zip"):
+                    lname = name.lower()
+                    if lname.endswith(".hotfix.zip") or lname.endswith("-hotfix.zip"):
                         asset = item
                         tag = cur_tag
                         break

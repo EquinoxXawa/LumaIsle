@@ -97,7 +97,8 @@ def next_version(base: str) -> str:
 def build_zip(version: str, files: list[str]) -> Path:
     out_dir = ROOT / "dist"
     out_dir.mkdir(exist_ok=True)
-    out = out_dir / f"LumaIsle-{version}-hotfix.zip"
+    # 必须以 .hotfix.zip 结尾：已发布客户端的 HotfixService 按该后缀识别补丁资产。
+    out = out_dir / f"LumaIsle-{version}.hotfix.zip"
     manifest: dict[str, str] = {}
     for raw in files:
         p = (ROOT / raw).resolve()
