@@ -281,8 +281,6 @@ def main():
         ctx.lifecycle.register(_name, _svc, essential=_essential, group=_group)
     ctx.devices.should_pause = island.is_animating
     # 展开过渡期间临时阻断服务信号，确保“快照揭示→真实页面”切换不出现数据突变
-    island.freeze_cb = ctx.lifecycle.block_updates
-    island.unfreeze_cb = ctx.lifecycle.unblock_updates
 
     # ---------------- 歌词字号 ----------------
     def _lyric_px(value: float) -> int:

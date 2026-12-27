@@ -210,45 +210,41 @@ class _Veil(QtWidgets.QWidget):
         p.end()
 
 
-class _PageFade(QtWidgets.QWidget):
-    """页面切换的轻量交叉淡出层：只绘制上一页快照，不创建额外特效链路。"""
+class _RevealEffect(QtWidgets.QGraphicsEffect):
+    """实时内容特效：只做圆角裁切 + 缩放/位移，不抓快照、不冻结数据。"""
 
-    def __init__(self, parent):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.pix: QtGui.QPixmap | None = None
-        self.t = 1.0
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.hide()
+        self.scale = 1.0
+        self.dy = 0.0
+        self.clip = QtGui.QPainterPath()
+        self.anchor = QtCore.QPointF()
 
-    def play(self, pix: QtGui.QPixmap | None, geometry: QtCore.QRect):
-        if pix is None or pix.isNull():
-            self.hide()
-            return
-        self.pix = pix
-        self.t = 0.0
-        self.setGeometry(geometry)
-        self.show()
-        self.raise_()
+    def configure(self, clip: QtGui.QPainterPath, anchor: QtCore.QPointF, scale: float, dy: float = 0.0):
+        self.clip = clip
+        self.anchor = anchor
+        self.scale = scale
+        self.dy = dy
         self.update()
 
-    def advance(self, t: float):
-        self.t = max(0.0, min(1.0, t))
-        if self.t >= 1.0:
-            self.hide()
-            return
-        self.update()
+    def boundingRectFor(self, rect: QtCore.QRectF) -> QtCore.QRectF:
+        return rect.adjusted(0, 0, 0, max(0.0, self.dy) + 2.0)
 
-    def paintEvent(self, e):
-        if self.pix is None or self.pix.isNull() or self.t >= 1.0:
+    def draw(self, painter: QtGui.QPainter):
+        pm = self.sourcePixmap(QtCore.Qt.CoordinateSystem.DeviceCoordinates)
+        if pm is None or pm.isNull():
             return
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-        fade = 1.0 - self.t
-        p.setOpacity(fade * fade * 0.72)
-        p.drawPixmap(0, -round(3.0 * self.t), self.pix)
-        p.end()
+        painter.save()
+        if not self.clip.isEmpty():
+            painter.setClipPath(self.clip)
+        if abs(self.dy) > 0.01:
+            painter.translate(0.0, self.dy)
+        if abs(self.scale - 1.0) > 0.0001:
+            painter.translate(self.anchor.x(), self.anchor.y())
+            painter.scale(self.scale, self.scale)
+            painter.translate(-self.anchor.x(), -self.anchor.y())
+        painter.drawPixmap(0, 0, pm)
+        painter.restore()
 
 
 class Island(QtWidgets.QWidget):
@@ -326,11 +322,11 @@ class Island(QtWidgets.QWidget):
         self._hotkeys_attempted = False
         self._rhook = _RightClickHook(self)
         self._mask_rect = None
-        self._reveal_pixmap = None
-        self._reveal_rect = QtCore.QRect()
-        self._updates_frozen = False
-        self.freeze_cb = None
-        self.unfreeze_cb = None
+        self._reveal_effect: _RevealEffect | None = None
+        self._page_effect: _RevealEffect | None = None
+        self._page_effect_target: QtWidgets.QWidget | None = None
+        self._content_locked = False
+        self._expand_from: tuple[float, float] | None = None
         self._floor_t: dict = {}
         self.poke = Spring(0, 380, 0.55, 0.004)
         self._poke_pt = QtCore.QPointF()
@@ -350,13 +346,7 @@ class Island(QtWidgets.QWidget):
         for pg in pages:
             self.stack.addWidget(pg)
             pg.island = self
-        self._page_fade = _PageFade(self.content)
         self._page_t = 1.0
-        # 单次防抖快照定时器：快速连点切页时不会每次都 grab 整页
-        self._snap_timer = QtCore.QTimer(self)
-        self._snap_timer.setSingleShot(True)
-        self._snap_timer.timeout.connect(self._snapshot_timeout)
-        self._page_snap: tuple[int, QtGui.QPixmap | None] = (-1, None)
         lay = QtWidgets.QVBoxLayout(self.content)
         lay.setSpacing(8)
         self._content_lay = lay
@@ -497,35 +487,43 @@ class Island(QtWidgets.QWidget):
             self.compact_a.snap(0)
             self.poke.snap(0.0)                       # 展开时清掉按压形变
             w, h = self.target_size()
+            self._expand_from = (self.sw.x, self.sh.x)
             # 展开用较柔和的临界阻尼：边缘平滑长到位，不来回过冲/颤抖。
             self.sw.to(w, 360, 1.0)
             self.sh.to(h, 360, 1.0)
-            # 形变阶段冻结服务更新并抓取一张最终尺寸的页面快照：
-            # 快照跟随外壳圆角路径裁剪显示，所以不必等完全展开就能看到内容，
-            # 又不会穿模；到位后同帧硬切到真实页面，不淡入淡出、不丢数据。
-            self._freeze_updates()
-            snap = self._prepare_expand_snapshot()
-            if snap is not None:
-                self._reveal_pixmap, self._reveal_rect = snap
-            else:
-                self._reveal_pixmap = None
-            self.content_a.snap(0.0)
-            self.content.hide()
+            # 第一帧就显示真实内容：固定为最终布局尺寸，由 _RevealEffect
+            # 做圆角裁切 + 顶部居中缩放；不抓快照、不冻结数据。
+            self.content_a.snap(1.0)
+            self.veil.hide()
+            cr = self._content_rect(w, h)
+            self.content.setGeometry(cr)
+            self.content.show()
+            self._content_locked = True
+            eff = _RevealEffect(self.content)
+            self._reveal_effect = eff
+            self.content.setGraphicsEffect(eff)
+            self._apply_reveal_effect()
             self._mask_rect = None
             self.content.clearMask()
-            self.veil.hide()
             if self.passthrough():
                 self._apply_passthrough()
             self.expanded_changed.emit(True)
-            self._snap_timer.stop()
+            self._defer_show(self.pages[self.stack.currentIndex()])
         self._kick()
 
     def collapse(self):
         if not self.expanded or self.pinned():     # 图钉：保持展开
             return
         self.expanded = False
-        self._reveal_pixmap = None
-        self._thaw_updates()
+        if self._reveal_effect is not None:
+            self.content.setGraphicsEffect(None)
+            self._reveal_effect = None
+        if self._page_effect_target is not None:
+            self._page_effect_target.setGraphicsEffect(None)
+            self._page_effect = None
+            self._page_effect_target = None
+        self._content_locked = False
+        self._expand_from = None
         self.content_a.snap(0)
         self.content.hide()                   # 立即隐藏内容，玻璃形状再收回胶囊
         self.veil.hide()
@@ -568,23 +566,28 @@ class Island(QtWidgets.QWidget):
         if key in keys:
             self.nav.set_current(key)
         if i != old:
-            snap = None
-            if self.expanded and self.isVisible():
-                if self._page_snap[0] == old and self._page_snap[1] is not None:
-                    snap = self._page_snap[1]
-                # 无缓存时直接瞬时切换（最多没有淡出效果），绝不在点击路径里同步 grab
             if self.expanded:
                 self.pages[old].on_hide()
+            if self._page_effect_target is not None:
+                try:
+                    self._page_effect_target.setGraphicsEffect(None)
+                except Exception:
+                    pass
+                self._page_effect = None
+                self._page_effect_target = None
             self.stack.setCurrentIndex(i)
-            self._page_snap = (i, None)
-            if snap is not None and self.expanded:
+            # 真实页面立即切换；仅在展开态加 0.96→1.0 的轻量缩放/上移过渡，
+            # 不抓图、不冻结、不设置窗口/内容 mask。
+            if self.expanded and self._reveal_effect is None:
+                pg = self.pages[i]
+                eff = _RevealEffect(pg)
+                self._page_effect = eff
+                self._page_effect_target = pg
                 self._page_t = 0.0
-                self._page_fade.play(snap, self.stack.geometry())
+                self._apply_page_effect()
+                pg.setGraphicsEffect(eff)
             else:
                 self._page_t = 1.0
-                self._page_fade.hide()
-            # 透明窗口 + 透明页面：强制刷新整块内容区，清掉上一页留下的像素，
-            # 避免切换页面/高度变化时出现旧页面残影。
             self.stack.update()
             self.update()
             if self.expanded:
@@ -593,88 +596,42 @@ class Island(QtWidgets.QWidget):
                 self.content.clearMask()
         if self.expanded:
             w, h = self.target_size()
+            self.content.setGeometry(self._content_rect(w, h))
+            self._content_locked = True
             old_target = self.sh.target
             if h > old_target + 0.5:
-                # 新页面比外壳更高：直接放大外壳，避免内容暂时顶出边界（穿模）
                 self.sw.snap(w)
                 self.sh.snap(h)
             else:
-                # 新页面更矮/等高：外壳平滑收拢，内容始终在新尺寸以内
                 self.sw.to(w, 360, 1.0)
                 self.sh.to(h, 360, 1.0)
-            # 只在页面稳定后防抖抓一次快照，快速连点不会堆积 grab 卡顿
-            self._snap_timer.stop()
-            self._snap_timer.start(520)
         self._kick()
 
-    def _snapshot_timeout(self):
-        self._cache_page_snapshot(self.stack.currentIndex())
-
-    def _freeze_updates(self):
-        if self._updates_frozen:
+    def _apply_reveal_effect(self):
+        eff = self._reveal_effect
+        if eff is None:
             return
-        self._updates_frozen = True
-        try:
-            if self.freeze_cb is not None:
-                self.freeze_cb()
-        except Exception:
-            pass
+        w, h = self.target_size()
+        w0, h0 = self._expand_from or (self.sw.x, self.sh.x)
+        px = (self.sw.x - w0) / (w - w0) if abs(w - w0) > 0.5 else 1.0
+        py = (self.sh.x - h0) / (h - h0) if abs(h - h0) > 0.5 else 1.0
+        p = clamp(min(px, py), 0.0, 1.0)
+        e = 1.0 - (1.0 - p) * (1.0 - p)
+        scale = 0.86 + 0.14 * e
+        local_path = self.path.translated(-self.content.x(), -self.content.y())
+        eff.configure(local_path, QtCore.QPointF(self.content.width() / 2.0, 0.0), scale)
+        self.content.update()
 
-    def _thaw_updates(self):
-        if not self._updates_frozen:
+    def _apply_page_effect(self):
+        eff = self._page_effect
+        if eff is None:
             return
-        self._updates_frozen = False
-        try:
-            if self.unfreeze_cb is not None:
-                self.unfreeze_cb()
-        except Exception:
-            pass
-
-    def _prepare_expand_snapshot(self):
-        """抓当前页面在最终尺寸下的一帧，供展开过程按外壳圆角裁剪显示。"""
-        try:
-            pg = self.stack.currentWidget()
-            if pg is None:
-                return None
-            tw, eh = self.expanded_size()
-            sw = max(1, int(round(tw - 2 * PAD)))
-            sh = max(1, int(round(eh - (PAD - 2 + NAV_H + 8 + PAD))))
-            was_hidden = self.content.isHidden()
-            try:
-                if was_hidden:
-                    # Qt 无法对完全隐藏的子控件 grab：先显示内容容器，再设置页面尺寸并
-                    # 同步抓图，随后立即隐藏；不跑事件循环，避免重入与界面闪烁。
-                    self.content.show()
-                pg.resize(sw, sh)
-                pg.ensurePolished()
-                lay = pg.layout()
-                if lay is not None:
-                    lay.activate()
-                pix = pg.grab()
-            finally:
-                if was_hidden:
-                    self.content.hide()
-            if pix.isNull() or pix.width() < 2 or pix.height() < 2:
-                return None
-            c = self._center_on_edge(self.edge, self._anchor_along(tw, eh), 0, tw, eh) - QtCore.QPointF(self._win_origin)
-            lbody = QtCore.QRectF(c.x() - tw / 2, c.y() - eh / 2, tw, eh)
-            cr = self._content_rect(tw, eh, lbody)
-            x = cr.x() + round(PAD)
-            y = cr.y() + round(PAD - 2 + NAV_H + 8)
-            return pix, QtCore.QRect(x, y, pix.width(), pix.height())
-        except Exception:
-            return None
-
-    def _cache_page_snapshot(self, idx: int):
-        """页面稳定后缓存快照，供下一次切页淡出复用（避免点击时同步 grab 造成掉帧）。"""
-        try:
-            if not self.expanded or self.stack.currentIndex() != idx or self._page_t < 1.0:
-                return
-            pix = self.stack.currentWidget().grab()
-            if not pix.isNull():
-                self._page_snap = (idx, pix)
-        except Exception:
-            pass
+        pg = self.stack.currentWidget()
+        t = clamp(self._page_t, 0.0, 1.0)
+        e = 1.0 - (1.0 - t) * (1.0 - t)
+        eff.configure(QtGui.QPainterPath(), QtCore.QPointF(pg.width() / 2.0, 0.0),
+                      0.96 + 0.04 * e, 6.0 * (1.0 - e))
+        pg.update()
 
     def show_privacy_notice(self, items: list[dict], duration_ms: int = 5200):
         """短暂复用展开态展示麦克风/摄像头开启提示，然后恢复原页面。"""
@@ -903,6 +860,8 @@ class Island(QtWidgets.QWidget):
                 return True
         if getattr(self, "_page_t", 1.0) < 1.0:
             return True
+        if self._reveal_effect is not None or self._page_effect is not None:
+            return True
         if not self.expanded and not self._fs_hidden and not self.edge_strip:
             return True                  # 收起态：常态动画（圆角呼吸 + 边缘流光）持续运行
         return False
@@ -935,36 +894,24 @@ class Island(QtWidgets.QWidget):
                     if self.compact_a.target < 1:
                         self.compact_a.to(1, 420, 1.0)
         else:
-            w, h = self.target_size()
-            # 外壳完全到位后同帧硬切到真实页面：快照与真实布局使用同一最终尺寸，
-            # 不做淡入淡出，因此切换瞬间不会出现数据跳变。
-            if self.sw.rest and self.sh.rest and not self.content.isVisible() and self.content_a.target < 0.5:
-                tw, th = self.target_size()
-                self.content.setGeometry(self._content_rect(tw, th, self.body))
-                self._mask_rect = None
-                self.content.clearMask()
-                self.content_a.snap(1.0)
-                self.content.show()
-                self.veil.hide()
-                self._reveal_pixmap = None
-                self._thaw_updates()
-                self._defer_show(self.pages[self.stack.currentIndex()], 40)
-                self._snap_timer.stop()
-                self._snap_timer.start(520)
-                self._kick()
+            if self._reveal_effect is not None and self.sw.rest and self.sh.rest:
+                self.content.setGraphicsEffect(None)
+                self._reveal_effect = None
+                self._expand_from = None
+            if self.sw.rest and self.sh.rest and self._page_effect is None:
+                self._content_locked = False
 
         for s in (self.sw, self.sh, self.fx, self.fy, self.along, self.gap, self.neck_s,
                   self.content_a, self.compact_a, self.poke):
             s.step(dt)
-        if getattr(self, "_page_t", 1.0) < 1.0:
-            self._page_t = min(1.0, self._page_t + dt / 0.19)
-            try:
-                self._page_fade.setGeometry(self.stack.geometry())
-                self._page_fade.advance(self._page_t)
-                if self._page_t >= 1.0:
-                    self._snap_timer.start(120)
-            except Exception:
-                self._page_t = 1.0
+        if self._page_effect is not None:
+            self._page_t = min(1.0, self._page_t + dt / 0.18)
+            self._apply_page_effect()
+            if self._page_t >= 1.0:
+                if self._page_effect_target is not None:
+                    self._page_effect_target.setGraphicsEffect(None)
+                self._page_effect = None
+                self._page_effect_target = None
         if abs(self.poke.x) > 0.01 or self.poke.target:
             if self._poke_sm.isNull():
                 self._poke_sm = QtCore.QPointF(self._poke_pt)
@@ -1229,7 +1176,7 @@ class Island(QtWidgets.QWidget):
         dirty = old.united(new).adjusted(-16, -16, 16, 16)
 
         # ---- 内容区 ----
-        if self.content.isVisible() and self.expanded:   # 收起淡出时保持原尺寸，不再挤压内容
+        if self.content.isVisible() and self.expanded and not self._content_locked:
             tw, th = self.target_size()
             cr = self._content_rect(tw, th, lbody)
             if cr != self.content.geometry():
@@ -1241,6 +1188,8 @@ class Island(QtWidgets.QWidget):
                 self.content.clearMask()
 
         # ---- 毛玻璃采样（后台线程）：覆盖当前形状 + 目标形状，一次截图够整段展开动画用 ----
+        if self._reveal_effect is not None:
+            self._apply_reveal_effect()
         self._request_backdrop()
         self.update(dirty)
 
@@ -1464,13 +1413,6 @@ class Island(QtWidgets.QWidget):
             rad.setColorAt(0, QtGui.QColor(255, 255, 255, 80 if not theme.dark else 55))
             rad.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
             p.strokePath(path, QtGui.QPen(QtGui.QBrush(rad), 1.0))
-        # 展开过程中：把冻结的页面快照画在外壳圆角路径内部，逐步随外壳露出。
-        if self.expanded and self._reveal_pixmap is not None:
-            p.save()
-            p.setClipPath(path)
-            p.setOpacity(1.0)
-            p.drawPixmap(self._reveal_rect.topLeft(), self._reveal_pixmap)
-            p.restore()
         # 6) 收起状态内容
         if (not self.expanded) and self.compact_a.x > 0.01 and (not self.edge_strip or self.mode == "drag"):
             pk = clamp(self.poke.x, -0.5, 1.2) if (self.mode == "anchored" and not self.expanded) else 0.0
