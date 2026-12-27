@@ -201,7 +201,7 @@ def main():
     from .ui.pages.home import HomePage
     from .ui.pages.info import StocksPage, WeatherPage
     from .ui.pages.system import ControlsPage, styled_menu
-    from .ui.pages.insight import PrivacyNoticePage, ProxyPage, SystemPage
+    from .ui.pages.insight import PrivacyNoticePage, ProxyNoticePage, ProxyPage, SystemPage
     from .ui.pages.devices import DeviceBatteryPage
     from .ui.pages.settings import SettingsPage
     from .ui.pages.tools import ClipboardPage, TranslatePage
@@ -246,7 +246,8 @@ def main():
 
     pages = [HomePage(ctx), MessagesPage(ctx), StocksPage(ctx), WeatherPage(ctx), ProxyPage(ctx),
              SystemPage(ctx), DeviceBatteryPage(ctx), ControlsPage(ctx),
-             ClipboardPage(ctx), TranslatePage(ctx), UsagePage(ctx), LyricsPage(ctx), PrivacyNoticePage(ctx)]
+             ClipboardPage(ctx), TranslatePage(ctx), UsagePage(ctx), LyricsPage(ctx),
+             PrivacyNoticePage(ctx), ProxyNoticePage(ctx)]
     ctx.pages = {p.key: p for p in pages}
     # SettingsPage 需要读取 ctx.pages 生成“显示页面”按钮，必须等页面字典建立后再创建
     settings_page = SettingsPage(ctx)
@@ -420,6 +421,25 @@ def main():
 
     # ---------------- Clash ----------------
     clash_state = {"mode": None}
+    proxy_state = {"seen": False, "last": None, "pending": None, "last_d": {}}
+
+    def _finish_proxy_notice():
+        st = proxy_state
+        new = st["pending"]
+        if new is None or new == st["last"]:
+            return
+        st["last"] = new
+        if cfg.get("proxy.notice", True):
+            try:
+                island.show_proxy_notice(bool(new), st.get("last_d") or {},
+                                         int(cfg.get("proxy.duration_ms", 4600)))
+            except Exception:  # noqa: BLE001
+                pass
+
+    proxy_notice_timer = QtCore.QTimer(app)
+    proxy_notice_timer.setSingleShot(True)
+    proxy_notice_timer.setInterval(650)
+    proxy_notice_timer.timeout.connect(_finish_proxy_notice)
 
     def on_clash(d):
         P["ctl"].set_clash(d)
@@ -430,6 +450,21 @@ def main():
             island.activity({"glyph": G.GLOBE, "title": "Clash", "sub": names.get(m, m)}, 2.2)
         if d.get("ok"):
             clash_state["mode"] = m
+        g = d.get("generic") if isinstance(d.get("generic"), dict) else None
+        if g is not None and "active" in g:
+            active = bool(g.get("active"))
+            st = proxy_state
+            st["last_d"] = d
+            if not st["seen"]:
+                st["seen"] = True
+                st["last"] = active
+                st["pending"] = active
+            elif active != st["pending"]:
+                st["pending"] = active
+                if active == st["last"]:
+                    proxy_notice_timer.stop()
+                else:
+                    proxy_notice_timer.start()
     ctx.clash.updated.connect(on_clash)
 
     # ---------------- 系统检测 / 隐私指示灯 ----------------

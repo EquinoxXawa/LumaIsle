@@ -62,6 +62,11 @@ DEFAULTS: dict = {
         "flash": True,        # 设备被占用期间灵动岛/刘海边缘呼吸警示
         "duration_ms": 5200,  # 警示展示时长
     },
+    "proxy": {
+        "notice": True,       # 代理启用/关闭时在灵动岛展开状态提醒
+        "sound": True,        # 状态提醒提示音
+        "duration_ms": 4600,  # 提醒展示时长
+    },
     "media": {
         "auto_show": True,           # 开始播放时收起态自动切到音乐（暂停 8 秒后切回）
         "lyrics": True,              # 收起态显示歌词（网易云优先，LRCLIB 回退）

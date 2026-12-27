@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ...core.bg import run_bg
 from ...core.config import expand
 from ...services.privacy import friendly_app
-from ..theme import G, W, theme, ui_font
+from ..theme import G, W, icon_font, theme, ui_font
 from ..widgets import Card, Label, PillButton, hbox, paint_glass, vbox
 from .base import Page
 from .system import PerfPage, fmt_bytes
@@ -537,6 +537,130 @@ class PrivacyNoticePage(Page):
         if isl is not None:
             try:
                 isl._close_privacy_notice()
+                return
+            except Exception:
+                pass
+        super().mousePressEvent(e)
+
+
+class ProxyNoticePage(Page):
+    """代理启用/关闭时的状态提醒页，样式与隐私提醒一致但更克制。"""
+    key, glyph, title, height = "proxy_notice", G.GLOBE, "代理状态", 236
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self._active = False
+        self.kicker = Label("● 代理状态提醒", 12.5, W.DemiBold)
+        self.head = Label("代理已启用", 20, W.Bold, wrap=True)
+        self.sub = Label("", 12, W.DemiBold, level=2, wrap=True)
+        self.sys = Label("○ 系统代理  关闭", 12.5, W.DemiBold, level=2, wrap=True)
+        self.tun = Label("○ TUN / 虚拟网卡  未接管", 12.5, W.DemiBold, level=2, wrap=True)
+        self.other = Label("WinHTTP 关 · PAC 关", 11, level=3, wrap=True)
+        self.foot = Label("仅作代理状态提醒：不会修改任何网络或代理配置。点击此卡片可收起。",
+                          10.5, level=2, wrap=True)
+        self.setLayout(vbox(self.kicker, self.head, self.sub, self.sys, self.tun, self.other, self.foot,
+                            spacing=4, margins=(72, 12, 20, 10)))
+        self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
+        self._pulse_timer = QtCore.QTimer(self)
+        self._pulse_timer.setInterval(45)
+        self._pulse_timer.timeout.connect(self.update)
+
+    def on_show(self):
+        super().on_show()
+        self._pulse_timer.start()
+
+    def on_hide(self):
+        super().on_hide()
+        self._pulse_timer.stop()
+
+    def _accent(self) -> QtGui.QColor:
+        if self._active:
+            return QtGui.QColor("#38BDF8") if theme.dark else QtGui.QColor("#0284C7")
+        return QtGui.QColor("#94A3B8") if theme.dark else QtGui.QColor("#64748B")
+
+    def set_state(self, active: bool, d: dict):
+        self._active = bool(active)
+        d = d if isinstance(d, dict) else {}
+        g = d.get("generic") if isinstance(d.get("generic"), dict) else d
+        reasons = list(g.get("reasons") or [])
+        names = {"system_proxy": "系统代理", "pac": "PAC 自动代理",
+                 "winhttp": "WinHTTP", "tun": "TUN / 虚拟网卡"}
+        accent = self._accent()
+        self.kicker.set_color(accent)
+        self.head.set_color(accent)
+        self.head.setText("代理已启用" if self._active else "代理已关闭")
+        if self._active:
+            self.sub.setText(" · ".join(names.get(x, x) for x in reasons) or "已检测到代理接管")
+        else:
+            self.sub.setText("代理接管已结束" if g.get("configured") is False else "当前未检测到代理接管")
+        self.sub.set_color(accent if self._active else None)
+
+        # 系统代理
+        if g.get("system_proxy"):
+            srv = str(g.get("proxy_server") or "").strip()
+            tail = ""
+            if g.get("proxy_listening") is False:
+                tail = " · 本地端口未监听"
+            elif g.get("proxy_listening") and g.get("listener_process"):
+                tail = f" · {g.get('listener_process')} 监听中"
+            self.sys.setText(f"● 系统代理  开启{f' · {srv}' if srv else ''}{tail}")
+            self.sys.set_color(accent)
+        else:
+            self.sys.setText("○ 系统代理  关闭")
+            self.sys.set_color(None)
+
+        # TUN / 虚拟网卡
+        adapters = [str(a.get("name") or "") for a in (g.get("tun_adapters") or [])
+                    if isinstance(a, dict) and a.get("name")]
+        if g.get("tun"):
+            self.tun.setText("● TUN / 虚拟网卡  已接管" + (f" · {' / '.join(adapters)}" if adapters else ""))
+            self.tun.set_color(accent)
+        else:
+            self.tun.setText("○ TUN / 虚拟网卡  未接管")
+            self.tun.set_color(None)
+
+        other = [
+            f"WinHTTP {'开' if g.get('winhttp') else '关'}",
+            f"PAC {'开' if g.get('pac') else '关'}",
+        ]
+        if d.get("ok"):
+            mode = MODE_NAMES.get(d.get("mode"), d.get("mode") or "--")
+            other.append(f"Clash {mode}")
+            if d.get("node"):
+                other.append(f"节点 {d.get('node')}")
+        self.other.setText(" · ".join(other))
+        self.update()
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        r = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(r, 18, 18)
+        pulse = abs(((time.monotonic() * 2.2) % 2.0) - 1.0) if self._active else 0.35
+        accent = self._accent()
+        fill = QtGui.QColor(accent)
+        fill.setAlpha(int(26 + (34 if self._active else 14) * pulse))
+        border = QtGui.QColor(accent)
+        border.setAlpha(int(120 + (90 if self._active else 45) * pulse))
+        p.fillPath(path, fill)
+        p.setPen(QtGui.QPen(border, 1.8 + (1.8 if self._active else 0.8) * pulse))
+        p.drawPath(path)
+        icon_c = QtGui.QColor("#38BDF8") if (self._active and theme.dark) else (
+            QtGui.QColor("#0284C7") if self._active else QtGui.QColor("#64748B"))
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(icon_c)
+        p.drawEllipse(QtCore.QPointF(37, 46), 20, 20)
+        p.setFont(icon_font(24))
+        p.setPen(QtGui.QColor("#FFFFFF"))
+        p.drawText(QtCore.QRectF(17, 26, 40, 40), QtCore.Qt.AlignmentFlag.AlignCenter, G.GLOBE)
+        p.end()
+
+    def mousePressEvent(self, e):
+        isl = getattr(self.ctx, "island", None)
+        if isl is not None:
+            try:
+                isl._close_proxy_notice()
                 return
             except Exception:
                 pass

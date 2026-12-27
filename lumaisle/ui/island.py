@@ -351,7 +351,7 @@ class Island(QtWidgets.QWidget):
         # ---- 展开内容 ----
         self.content = QtWidgets.QWidget(self)
         self.nav = NavBar([(pg.key, pg.glyph, pg.title) for pg in pages
-                           if pg.key != "privacy_notice"], self.content, NAV_H)
+                           if pg.key not in ("privacy_notice", "proxy_notice")], self.content, NAV_H)
         self.stack = QtWidgets.QStackedWidget(self.content)
         for pg in pages:
             self.stack.addWidget(pg)
@@ -565,7 +565,8 @@ class Island(QtWidgets.QWidget):
     def refresh_pages(self):
         hidden = cfg.get("island.hidden_pages") or []
         items = [(pg.key, pg.glyph, pg.title) for pg in self.pages
-                 if pg.key != "privacy_notice" and (pg.key == "home" or pg.key not in hidden)]
+                 if pg.key not in ("privacy_notice", "proxy_notice")
+                 and (pg.key == "home" or pg.key not in hidden)]
         current = self._page_key if any(key == self._page_key for key, _, _ in items) else "home"
         self.nav.set_items(items, current)
         self.show_page(current)
@@ -667,7 +668,7 @@ class Island(QtWidgets.QWidget):
             except Exception:
                 pass
         prev = self._page_key
-        if prev == "privacy_notice":
+        if prev in ("privacy_notice", "proxy_notice"):
             prev = getattr(self, "_privacy_prev", "home")
         self._privacy_prev = prev if prev in self.page_by_key else "home"
         self._privacy_was_expanded = bool(self.expanded)
@@ -690,6 +691,54 @@ class Island(QtWidgets.QWidget):
         if self._page_key == "privacy_notice":
             self.show_page(getattr(self, "_privacy_prev", "home"))
         if not getattr(self, "_privacy_was_expanded", False):
+            if not self.pinned():
+                self.collapse()
+
+    def show_proxy_notice(self, active: bool, d: dict, duration_ms: int = 4600):
+        """代理启用/关闭时短暂复用展开态展示状态提醒，然后恢复原页面。"""
+        pg = self.page_by_key.get("proxy_notice")
+        if pg is None:
+            return
+        try:
+            pg.set_state(bool(active), d or {})
+        except Exception:
+            pass
+        if cfg.get("proxy.sound", True):
+            try:
+                import winsound
+                chime = _ensure_privacy_chime()
+                if chime:
+                    winsound.PlaySound(chime, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+                else:
+                    winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
+            except Exception:
+                pass
+        prev = self._page_key
+        if prev == "proxy_notice":
+            prev = getattr(self, "_proxy_prev", "home")
+        elif prev == "privacy_notice":
+            prev = getattr(self, "_privacy_prev", "home")
+        self._proxy_prev = prev if prev in self.page_by_key else "home"
+        self._proxy_was_expanded = bool(self.expanded)
+        self.locks.add("proxy_notice")
+        if self.expanded:
+            self.show_page("proxy_notice")
+        else:
+            self.expand("proxy_notice")
+        old_timer = getattr(self, "_proxy_timer", None)
+        if old_timer is not None:
+            old_timer.stop()
+        timer = QtCore.QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(self._close_proxy_notice)
+        self._proxy_timer = timer
+        timer.start(max(800, int(duration_ms)))
+
+    def _close_proxy_notice(self):
+        self.locks.discard("proxy_notice")
+        if self._page_key == "proxy_notice":
+            self.show_page(getattr(self, "_proxy_prev", "home"))
+        if not getattr(self, "_proxy_was_expanded", False):
             if not self.pinned():
                 self.collapse()
 
