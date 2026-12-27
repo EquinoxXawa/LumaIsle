@@ -24,6 +24,8 @@ class LyricsTests(unittest.TestCase):
 
         service = LyricsService()
         service._client.close()
+        service._proxy.close()
+        service._proxy = None  # 单元测试只使用 MockTransport，禁止回退请求真实网络
         with httpx.Client(transport=httpx.MockTransport(respond)) as service._client:
             return service._fetch(media)
 

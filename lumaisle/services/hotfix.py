@@ -36,6 +36,12 @@ MAX_ZIP_BYTES = 8 * 1024 * 1024
 HOTFIX_LIST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=10"
 
 
+def compatible_version(version: str) -> bool:
+    """只允许覆盖当前应用版本的热修复（1.5.2-hotfix.N）。"""
+    text = str(version or "").strip().lstrip("vV")
+    return bool(re.fullmatch(re.escape(APP_VERSION) + r"\.\d+", text))
+
+
 def _atomic_write(path: Path, data: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -81,8 +87,8 @@ def stage_hotfix(zip_path: Path, expected_digest: str = "", expected_version: st
             raise ValueError("热修复版本号无效")
         if expected_version and version != expected_version:
             raise ValueError("热修复版本与 Release 不一致")
-        if version == APP_VERSION:
-            raise ValueError("热修复版本与应用版本相同")
+        if not compatible_version(version):
+            raise ValueError("热修复版本与当前应用版本不兼容")
         files = manifest.get("files")
         if not isinstance(files, dict) or not files:
             raise ValueError("hotfix.json 缺少 files")
@@ -241,6 +247,8 @@ class HotfixService(QtCore.QObject):
                     continue
                 cur_tag = str(release.get("tag_name") or "").strip().lstrip("vV")
                 if not cur_tag:
+                    continue
+                if not compatible_version(cur_tag):
                     continue
                 if cur_tag == hotfix_loader.active_version() or cur_tag == str(cfg.get("update.hotfix_skipped", "")):
                     continue

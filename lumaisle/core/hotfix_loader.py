@@ -9,19 +9,29 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from .version import APP_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 HOTFIX_DIR = ROOT / "data" / "hotfix"
 STATE_PATH = HOTFIX_DIR / "state.json"
 
 
+def compatible_version(version: str) -> bool:
+    """旧版本残留的热修复不能覆盖新完整版模块。"""
+    text = str(version or "").strip().lstrip("vV")
+    return bool(re.fullmatch(re.escape(APP_VERSION) + r"\.\d+", text))
+
+
 def read_state() -> dict[str, Any] | None:
     try:
         data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("files"), dict):
+        if (isinstance(data, dict) and isinstance(data.get("files"), dict)
+                and compatible_version(str(data.get("version") or ""))):
             return data
     except Exception:
         pass
@@ -66,6 +76,9 @@ def load_manifest() -> tuple[Path, dict[str, str], str] | None:
     state = read_state()
     if not state:
         return None
+    version = str(state.get("version") or "")
+    if not compatible_version(version):
+        return None
     base = (HOTFIX_DIR / str(state.get("dir") or "")).resolve()
     try:
         base.relative_to(HOTFIX_DIR.resolve())
@@ -91,7 +104,7 @@ def load_manifest() -> tuple[Path, dict[str, str], str] | None:
         files[rel] = expected
     if not files:
         return None
-    return base, files, str(state.get("version") or "")
+    return base, files, version
 
 
 def install() -> str:

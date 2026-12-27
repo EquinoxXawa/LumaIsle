@@ -210,7 +210,14 @@ class LyricsService(QtCore.QObject):
             if client is None:
                 continue
             try:
-                return client.get(url, **kwargs)
+                response = client.get(url, **kwargs)
+                # 直连被劫持时可能返回 403/429/5xx 而不是抛异常，同样回退到系统代理。
+                if response.status_code in (403, 429) or response.status_code >= 500:
+                    last_error = httpx.HTTPStatusError(
+                        f"HTTP {response.status_code}", request=response.request, response=response
+                    )
+                    continue
+                return response
             except (httpx.HTTPError, OSError, ValueError) as exc:
                 last_error = exc
         raise last_error or httpx.ConnectError("lyrics request failed")
