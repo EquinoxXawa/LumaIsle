@@ -83,15 +83,15 @@ def write_cache_cleanup(payload, rules):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="1.5.1")
+    parser.add_argument("--version", default="1.5.1.fix")
     parser.add_argument("--iscc", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--embed-zip", type=Path, help="Use an already-downloaded official archive")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
         parser.error("Build on Windows x64 with a Python 3.12 x64 interpreter")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        parser.error("Expected a three-part version number")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[.\-+][0-9A-Za-z][0-9A-Za-z.\-+]*)?", args.version):
+        parser.error("Expected a version number such as 1.5.1 or 1.5.1.fix")
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lumaisle-build-") as scratch:
         work = Path(scratch)

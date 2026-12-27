@@ -110,6 +110,7 @@ def _release_changes(previous_version: str | None) -> str:
         "feat: show proxy status notice when proxy turns on or off": "代理启用或关闭时，灵动岛弹出状态提醒，与隐私提示保持一致",
         "fix: weather direct fallback and richer idle clock": "修复系统代理残留时天气无法连接的问题，并补全收起态日期与天气显示",
         "fix: keep proxy detection running silently in background": "修复收起时无法检测代理状态的问题，代理检测改为后台静默运行",
+        "fix: show complete release notes and about content": "修复更新界面与关于界面内容显示不全的问题，完整展示 Release 说明与作者信息",
     }
     if not previous_version:
         return "- 首次发布：完整运行环境、液态玻璃安装向导与 LumaIsle 全部功能。"
@@ -364,7 +365,8 @@ def main() -> int:
         text = (PACKAGING / "lumaisle_installer_gui.py").read_text(encoding="utf-8")
         m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', text)
         version = m.group(1) if m else "1.0.0"
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    # 允许 1.5.1.fix / 1.5.1-rc1 这类修复/预发布后缀，同时保持标准三段版本可用
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[.\-+][0-9A-Za-z][0-9A-Za-z.\-+]*)?", version):
         raise SystemExit(f"invalid version: {version}")
     body = build_release_body(version, previous_version)
     print(f"[release] latest={latest[0] if latest else None} -> target={version}", flush=True)
