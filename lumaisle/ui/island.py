@@ -639,15 +639,13 @@ class Island(QtWidgets.QWidget):
             tw, eh = self.expanded_size()
             sw = max(1, int(round(tw - 2 * PAD)))
             sh = max(1, int(round(eh - (PAD - 2 + NAV_H + 8 + PAD))))
-            pg.resize(sw, sh)
             was_hidden = self.content.isHidden()
-            if was_hidden:
-                # Qt 无法对完全隐藏的子控件 grab：短暂显示内容页并让布局生效，
-                # 期间禁用主窗更新，避免这一瞬间把未裁剪的页面画到屏幕上。
-                self.setUpdatesEnabled(False)
-                self.content.show()
-                QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
             try:
+                if was_hidden:
+                    # Qt 无法对完全隐藏的子控件 grab：先显示内容容器，再设置页面尺寸并
+                    # 同步抓图，随后立即隐藏；不跑事件循环，避免重入与界面闪烁。
+                    self.content.show()
+                pg.resize(sw, sh)
                 pg.ensurePolished()
                 lay = pg.layout()
                 if lay is not None:
@@ -656,7 +654,6 @@ class Island(QtWidgets.QWidget):
             finally:
                 if was_hidden:
                     self.content.hide()
-                    self.setUpdatesEnabled(True)
             if pix.isNull() or pix.width() < 2 or pix.height() < 2:
                 return None
             c = self._center_on_edge(self.edge, self._anchor_along(tw, eh), 0, tw, eh) - QtCore.QPointF(self._win_origin)
