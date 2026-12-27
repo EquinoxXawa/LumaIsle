@@ -22,6 +22,7 @@ class ServiceManager(QtCore.QObject):
         self._paused = False
         self._pause_reason = ""
         self._started = False
+        self._update_blockers: list = []
 
     def register(self, name: str, service, essential: bool = False, group: str = "background"):
         self._entries[name] = {
@@ -126,6 +127,26 @@ class ServiceManager(QtCore.QObject):
             if entry.get("paused"):
                 self._resume_service(entry)
         self._emit()
+
+    def block_updates(self):
+        """过渡动画期间临时屏蔽各服务的界面更新信号，防止快照展示中途数据突变。"""
+        if self._update_blockers:
+            return
+        for entry in self._entries.values():
+            svc = entry["service"]
+            if isinstance(svc, QtCore.QObject):
+                try:
+                    self._update_blockers.append(QtCore.QSignalBlocker(svc))
+                except Exception:
+                    pass
+
+    def unblock_updates(self):
+        for blocker in self._update_blockers:
+            try:
+                blocker.unblock()
+            except Exception:
+                pass
+        self._update_blockers = []
 
     def set_context(self, expanded: bool, hidden: bool = False):
         if hidden:

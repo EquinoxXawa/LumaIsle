@@ -326,6 +326,11 @@ class Island(QtWidgets.QWidget):
         self._hotkeys_attempted = False
         self._rhook = _RightClickHook(self)
         self._mask_rect = None
+        self._reveal_pixmap = None
+        self._reveal_rect = QtCore.QRect()
+        self._updates_frozen = False
+        self.freeze_cb = None
+        self.unfreeze_cb = None
         self._floor_t: dict = {}
         self.poke = Spring(0, 380, 0.55, 0.004)
         self._poke_pt = QtCore.QPointF()
@@ -347,6 +352,10 @@ class Island(QtWidgets.QWidget):
             pg.island = self
         self._page_fade = _PageFade(self.content)
         self._page_t = 1.0
+        # 单次防抖快照定时器：快速连点切页时不会每次都 grab 整页
+        self._snap_timer = QtCore.QTimer(self)
+        self._snap_timer.setSingleShot(True)
+        self._snap_timer.timeout.connect(self._snapshot_timeout)
         self._page_snap: tuple[int, QtGui.QPixmap | None] = (-1, None)
         lay = QtWidgets.QVBoxLayout(self.content)
         lay.setSpacing(8)
@@ -488,27 +497,35 @@ class Island(QtWidgets.QWidget):
             self.compact_a.snap(0)
             self.poke.snap(0.0)                       # 展开时清掉按压形变
             w, h = self.target_size()
-            # 展开用临界阻尼：顺滑长到位，不再来回过冲/颤抖。
-            self.sw.to(w, 520, 1.0)
-            self.sh.to(h, 520, 1.0)
-            # 内容从展开第 1 帧就显示：_update_geometry 会按当前液体形状实时裁剪内容区，
-            # 这样形状长大的同时内容就被逐步揭示，不再等弹簧停下来才出现。
-            self.content_a.snap(1.0)
-            tw, th = self.target_size()
-            self.content.setGeometry(self._content_rect(tw, th))   # 先隐藏，形状长大后再显示
-            self.content.show()
+            # 展开用较柔和的临界阻尼：边缘平滑长到位，不来回过冲/颤抖。
+            self.sw.to(w, 360, 1.0)
+            self.sh.to(h, 360, 1.0)
+            # 形变阶段冻结服务更新并抓取一张最终尺寸的页面快照：
+            # 快照跟随外壳圆角路径裁剪显示，所以不必等完全展开就能看到内容，
+            # 又不会穿模；到位后同帧硬切到真实页面，不淡入淡出、不丢数据。
+            self._freeze_updates()
+            snap = self._prepare_expand_snapshot()
+            if snap is not None:
+                self._reveal_pixmap, self._reveal_rect = snap
+            else:
+                self._reveal_pixmap = None
+            self.content_a.snap(0.0)
+            self.content.hide()
+            self._mask_rect = None
+            self.content.clearMask()
             self.veil.hide()
             if self.passthrough():
                 self._apply_passthrough()
-            self._defer_show(self.pages[self.stack.currentIndex()])
             self.expanded_changed.emit(True)
-            QtCore.QTimer.singleShot(520, lambda idx=self.stack.currentIndex(): self._cache_page_snapshot(idx))
+            self._snap_timer.stop()
         self._kick()
 
     def collapse(self):
         if not self.expanded or self.pinned():     # 图钉：保持展开
             return
         self.expanded = False
+        self._reveal_pixmap = None
+        self._thaw_updates()
         self.content_a.snap(0)
         self.content.hide()                   # 立即隐藏内容，玻璃形状再收回胶囊
         self.veil.hide()
@@ -555,11 +572,7 @@ class Island(QtWidgets.QWidget):
             if self.expanded and self.isVisible():
                 if self._page_snap[0] == old and self._page_snap[1] is not None:
                     snap = self._page_snap[1]
-                else:
-                    try:
-                        snap = self.stack.currentWidget().grab()
-                    except Exception:
-                        snap = None
+                # 无缓存时直接瞬时切换（最多没有淡出效果），绝不在点击路径里同步 grab
             if self.expanded:
                 self.pages[old].on_hide()
             self.stack.setCurrentIndex(i)
@@ -567,19 +580,93 @@ class Island(QtWidgets.QWidget):
             if snap is not None and self.expanded:
                 self._page_t = 0.0
                 self._page_fade.play(snap, self.stack.geometry())
+            else:
+                self._page_t = 1.0
+                self._page_fade.hide()
             # 透明窗口 + 透明页面：强制刷新整块内容区，清掉上一页留下的像素，
             # 避免切换页面/高度变化时出现旧页面残影。
             self.stack.update()
             self.update()
             if self.expanded:
                 self._defer_show(self.pages[i])
-                # 动画落定前不抓帧，等页面稳定后再缓存，下一次点击切换就不用同步 grab 卡一下
-                QtCore.QTimer.singleShot(420, lambda idx=i: self._cache_page_snapshot(idx))
+                self._mask_rect = None
+                self.content.clearMask()
         if self.expanded:
             w, h = self.target_size()
-            self.sw.to(w, 500, 0.98)
-            self.sh.to(h, 500, 0.98)
+            old_target = self.sh.target
+            if h > old_target + 0.5:
+                # 新页面比外壳更高：直接放大外壳，避免内容暂时顶出边界（穿模）
+                self.sw.snap(w)
+                self.sh.snap(h)
+            else:
+                # 新页面更矮/等高：外壳平滑收拢，内容始终在新尺寸以内
+                self.sw.to(w, 360, 1.0)
+                self.sh.to(h, 360, 1.0)
+            # 只在页面稳定后防抖抓一次快照，快速连点不会堆积 grab 卡顿
+            self._snap_timer.stop()
+            self._snap_timer.start(520)
         self._kick()
+
+    def _snapshot_timeout(self):
+        self._cache_page_snapshot(self.stack.currentIndex())
+
+    def _freeze_updates(self):
+        if self._updates_frozen:
+            return
+        self._updates_frozen = True
+        try:
+            if self.freeze_cb is not None:
+                self.freeze_cb()
+        except Exception:
+            pass
+
+    def _thaw_updates(self):
+        if not self._updates_frozen:
+            return
+        self._updates_frozen = False
+        try:
+            if self.unfreeze_cb is not None:
+                self.unfreeze_cb()
+        except Exception:
+            pass
+
+    def _prepare_expand_snapshot(self):
+        """抓当前页面在最终尺寸下的一帧，供展开过程按外壳圆角裁剪显示。"""
+        try:
+            pg = self.stack.currentWidget()
+            if pg is None:
+                return None
+            tw, eh = self.expanded_size()
+            sw = max(1, int(round(tw - 2 * PAD)))
+            sh = max(1, int(round(eh - (PAD - 2 + NAV_H + 8 + PAD))))
+            pg.resize(sw, sh)
+            was_hidden = self.content.isHidden()
+            if was_hidden:
+                # Qt 无法对完全隐藏的子控件 grab：短暂显示内容页并让布局生效，
+                # 期间禁用主窗更新，避免这一瞬间把未裁剪的页面画到屏幕上。
+                self.setUpdatesEnabled(False)
+                self.content.show()
+                QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            try:
+                pg.ensurePolished()
+                lay = pg.layout()
+                if lay is not None:
+                    lay.activate()
+                pix = pg.grab()
+            finally:
+                if was_hidden:
+                    self.content.hide()
+                    self.setUpdatesEnabled(True)
+            if pix.isNull() or pix.width() < 2 or pix.height() < 2:
+                return None
+            c = self._center_on_edge(self.edge, self._anchor_along(tw, eh), 0, tw, eh) - QtCore.QPointF(self._win_origin)
+            lbody = QtCore.QRectF(c.x() - tw / 2, c.y() - eh / 2, tw, eh)
+            cr = self._content_rect(tw, eh, lbody)
+            x = cr.x() + round(PAD)
+            y = cr.y() + round(PAD - 2 + NAV_H + 8)
+            return pix, QtCore.QRect(x, y, pix.width(), pix.height())
+        except Exception:
+            return None
 
     def _cache_page_snapshot(self, idx: int):
         """页面稳定后缓存快照，供下一次切页淡出复用（避免点击时同步 grab 造成掉帧）。"""
@@ -651,7 +738,11 @@ class Island(QtWidgets.QWidget):
         """页面内容高度变化时由页面调用。"""
         if self.expanded:
             w, h = self.target_size()
-            self.sh.to(h, 480, 1.0)
+            if h > self.sh.target + 0.5:
+                # 内容变高时外壳瞬间跟上，保证内容不会超出玻璃边界
+                self.sh.snap(h)
+            else:
+                self.sh.to(h, 360, 1.0)
             self._kick()
 
     def activity(self, act: dict, duration: float = 2.4):
@@ -848,18 +939,22 @@ class Island(QtWidgets.QWidget):
                         self.compact_a.to(1, 420, 1.0)
         else:
             w, h = self.target_size()
-            # 形状长到完整尺寸后才显示内容（之后不会再缩到比内容小），全程不需要遮罩
-            # 等形变弹簧稳定后再显示内容，避免裁剪；形变过程保留完整过冲回弹。
-            if self.sw.rest and self.sh.rest and self.content_a.target < 1:
-                self.content_a.snap(0)
-                self.content_a.to(1, 700, 1.0)
+            # 外壳完全到位后同帧硬切到真实页面：快照与真实布局使用同一最终尺寸，
+            # 不做淡入淡出，因此切换瞬间不会出现数据跳变。
+            if self.sw.rest and self.sh.rest and not self.content.isVisible() and self.content_a.target < 0.5:
                 tw, th = self.target_size()
                 self.content.setGeometry(self._content_rect(tw, th, self.body))
+                self._mask_rect = None
+                self.content.clearMask()
+                self.content_a.snap(1.0)
                 self.content.show()
-                self.veil.setGeometry(self.content.geometry())
-                self.veil.alpha = 1.0
-                self.veil.show()
-                self.veil.raise_()
+                self.veil.hide()
+                self._reveal_pixmap = None
+                self._thaw_updates()
+                self._defer_show(self.pages[self.stack.currentIndex()], 40)
+                self._snap_timer.stop()
+                self._snap_timer.start(520)
+                self._kick()
 
         for s in (self.sw, self.sh, self.fx, self.fy, self.along, self.gap, self.neck_s,
                   self.content_a, self.compact_a, self.poke):
@@ -870,8 +965,7 @@ class Island(QtWidgets.QWidget):
                 self._page_fade.setGeometry(self.stack.geometry())
                 self._page_fade.advance(self._page_t)
                 if self._page_t >= 1.0:
-                    idx = self.stack.currentIndex()
-                    QtCore.QTimer.singleShot(90, lambda idx=idx: self._cache_page_snapshot(idx))
+                    self._snap_timer.start(120)
             except Exception:
                 self._page_t = 1.0
         if abs(self.poke.x) > 0.01 or self.poke.target:
@@ -1143,15 +1237,11 @@ class Island(QtWidgets.QWidget):
             cr = self._content_rect(tw, th, lbody)
             if cr != self.content.geometry():
                 self.content.setGeometry(cr)
-            vis = lbody.toAlignedRect().intersected(cr).translated(-cr.topLeft())
-            # 只在遮罩真正变化时设置：每帧 setMask/clearMask 会让内容单独重绘一遍，出现没有玻璃底的帧
-            want = vis if vis.size() != cr.size() else None
-            if want != self._mask_rect:
-                self._mask_rect = want
-                if want is None:
-                    self.content.clearMask()
-                else:
-                    self.content.setMask(QtGui.QRegion(want))
+            # 不再按每帧 shape 裁剪内容：展开时外壳先到位再显示内容，切页只在增高时瞬间扩壳，
+            # 因此内容始终位于玻璃外壳内；去掉 setMask 也避免了逐帧内容重绘造成的卡顿。
+            if self._mask_rect is not None:
+                self._mask_rect = None
+                self.content.clearMask()
 
         # ---- 毛玻璃采样（后台线程）：覆盖当前形状 + 目标形状，一次截图够整段展开动画用 ----
         self._request_backdrop()
@@ -1377,6 +1467,13 @@ class Island(QtWidgets.QWidget):
             rad.setColorAt(0, QtGui.QColor(255, 255, 255, 80 if not theme.dark else 55))
             rad.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
             p.strokePath(path, QtGui.QPen(QtGui.QBrush(rad), 1.0))
+        # 展开过程中：把冻结的页面快照画在外壳圆角路径内部，逐步随外壳露出。
+        if self.expanded and self._reveal_pixmap is not None:
+            p.save()
+            p.setClipPath(path)
+            p.setOpacity(1.0)
+            p.drawPixmap(self._reveal_rect.topLeft(), self._reveal_pixmap)
+            p.restore()
         # 6) 收起状态内容
         if (not self.expanded) and self.compact_a.x > 0.01 and (not self.edge_strip or self.mode == "drag"):
             pk = clamp(self.poke.x, -0.5, 1.2) if (self.mode == "anchored" and not self.expanded) else 0.0

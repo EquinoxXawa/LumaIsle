@@ -118,11 +118,16 @@ class NavBar(QtWidgets.QWidget):
         if rest:
             self._t.stop()
 
-    def _rects(self) -> list[QtCore.QRectF]:
+    def _rects(self, animated: bool = True) -> list[QtCore.QRectF]:
         """自适应顶栏布局：优先让当前项在播放器封面上方对齐；若空间不足
         （页面全开 / 标签较长 / 窗口较窄），自动改用居中压缩布局，保证
         每一项都留在导航栏内且互不重叠。"""
-        widths = [max(ICON_W * 0.7, s.x) for s in self.w]
+        if animated:
+            widths = [max(ICON_W * 0.7, s.x) for s in self.w]
+        else:
+            # 点击命中使用目标布局宽度（当前项展开，其余收起）：快速连点时
+            # 图标虽然还在弹簧位移中，但点击坐标按稳定后的位置判断，不会“点空/点错”。
+            widths = [self.full_w[i] if i == self.index else ICON_W for i in range(len(self.w))]
         n = len(widths)
         if n == 0:
             return []
@@ -188,9 +193,18 @@ class NavBar(QtWidgets.QWidget):
         return out
 
     def _hit(self, pos: QtCore.QPointF) -> int:
-        for i, r in enumerate(self._rects()):
+        rects = self._rects(animated=False)
+        for i, r in enumerate(rects):
             if r.contains(pos):
                 return i
+        # 给快速点击留 4px 水平容差，取最近的一项
+        best, dist = -1, 4.0
+        for i, r in enumerate(rects):
+            dx = max(r.left() - pos.x(), 0.0, pos.x() - r.right())
+            if dx < dist:
+                best, dist = i, dx
+        if best >= 0:
+            return best
         return -1
 
     # --- 交互 ---
