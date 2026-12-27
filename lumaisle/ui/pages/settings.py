@@ -110,7 +110,7 @@ class HotkeyDialog(QtWidgets.QDialog):
 
 
 class SettingsPage(Page):
-    key, glyph, title, height = "settings", G.GEAR, "设置", 540
+    key, glyph, title, height = "settings", G.GEAR, "设置", 580
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -124,7 +124,7 @@ class SettingsPage(Page):
         self._reset_armed_until = 0.0
         self._setting_note_text = ""
         self._stack = QtWidgets.QStackedWidget()
-        self._stack.setFixedHeight(420)
+        self._stack.setFixedHeight(460)
         self.search = LineEdit("搜索当前分类的设置项…")
         self.search.textChanged.connect(self._apply_filter)
 
@@ -382,10 +382,22 @@ class SettingsPage(Page):
                              lambda: bool(getattr(self.ctx, "autostart_enabled", lambda: False)()),
                              lambda v: getattr(self.ctx, "set_autostart", lambda: None)()),
             self._row("退出 LumaIsle", self._btn("退出", self._quit)),
-            self._row("关于", Label("LumaIsle · 光屿桌面控制中心\n参考 BrimDeck (Apache-2.0) 视觉结构", 10, level=3)),
+            self._about_block(),
         ]
         w.setLayout(vbox(*rows, spacing=4, margins=(0, 0, 0, 0)))
         return w
+
+    def _about_block(self):
+        about = Label(
+            "LumaIsle · 光屿桌面控制中心\n"
+            "作者：EquinoxX（GitHub：EquinoxXawa）\n"
+            "开源协议：Apache-2.0 · 参考 BrimDeck (Apache-2.0) 视觉结构与交互理念",
+            10, level=3, wrap=True)
+        box = FlatRow()
+        box.setLayout(vbox(Label("关于", 11.5, W.DemiBold), about,
+                           spacing=6, margins=(12, 8, 10, 8)))
+        self._filter_rows.append((box, "关于 作者 版本 协议 Apache"))
+        return box
 
     def _build_update(self):
         """更新设置全部放在刘海屏内；更新时后台静默安装，不再弹出独立窗口。"""
@@ -605,10 +617,10 @@ class SettingsPage(Page):
         self._update_info = dict(info or {})
         v = str(info.get("version") or "")
         skipped = str(cfg.get("update.skipped_version", "") or "")
-        notes = " ".join(str(info.get("notes") or "").split())
+        notes = self._clean_release_notes(info.get("notes") or "")
         status = f"发现新版本 v{v}（当前 v{APP_VERSION}）"
         if notes:
-            status += f"：{notes[:100]}"
+            status += "\n" + notes
         if v and v == skipped:
             status = f"新版本 v{v} 已被忽略"
         self.update_status.setText(status)
@@ -616,6 +628,26 @@ class SettingsPage(Page):
         self.b_update_download.setVisible(not hide)
         self.b_update_skip.setVisible(not hide)
         self.b_update_install.setVisible(bool(getattr(self.ctx.update, "downloaded_path", "")))
+
+    @staticmethod
+    def _clean_release_notes(notes) -> str:
+        """把 GitHub Release Markdown 正文整理成适合在设置页展示的纯文本。"""
+        import re
+        lines = []
+        for raw in str(notes or "").replace("\r\n", "\n").split("\n"):
+            line = raw.strip()
+            if not line or line.startswith(">") or line.startswith("```"):
+                continue
+            line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+            line = line.replace("`", "").replace("**", "").replace("*", "")
+            line = re.sub(r"^#{1,6}\s*", "", line)
+            if line.startswith("- ") or line.startswith("* "):
+                line = "• " + line[2:].strip()
+            lines.append(line)
+            if len(lines) >= 14:
+                lines.append("…")
+                break
+        return "\n".join(lines)
 
     def _on_update_uptodate(self, version):
         self.b_update_check.setEnabled(True)

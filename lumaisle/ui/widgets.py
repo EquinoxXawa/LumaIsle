@@ -289,6 +289,18 @@ class Label(QtWidgets.QWidget, Themed):
         fm = QtGui.QFontMetrics(self.font_)
         return QtCore.QSize(fm.horizontalAdvance(self._text) + 4, fm.height() + 2)
 
+    def hasHeightForWidth(self):
+        return bool(self.wrap)
+
+    def heightForWidth(self, w):
+        if not self.wrap:
+            return super().heightForWidth(w)
+        fm = QtGui.QFontMetrics(self.font_)
+        width = max(20, int(w))
+        rect = fm.boundingRect(QtCore.QRect(0, 0, width, 100000),
+                               int(QtCore.Qt.TextFlag.TextWordWrap), self._text)
+        return rect.height() + 2
+
     def minimumSizeHint(self):
         return QtCore.QSize(0, QtGui.QFontMetrics(self.font_).height() + 2)
 
