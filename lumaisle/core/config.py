@@ -147,6 +147,14 @@ DEFAULTS: dict = {
         "interval_s": 120,
         # IMAP 账户（首次运行自动从 Thunderbird 读取服务器和用户名）；填入授权码 / 应用专用密码后才会检查
         "imap": [],
+        "notice_enabled": True,        # 新邮件在灵动岛弹出类似隐私提醒的卡片
+        "notice_duration_ms": 6000,    # 邮件提醒展示时长
+    },
+    "agents": {
+        "enabled": True,               # 只读监视本地 DSH Agent 会话
+        "interval_s": 4,               # 扫描间隔（秒）
+        "notice": True,                # 需要处理 / 任务完成时在灵动岛提示
+        "notice_duration_ms": 6500,    # 提醒展示时长
     },
     "live": {
         "models_dir": "models",     # parakeet-ja-0.6b-int8/ 与 silero_vad.onnx 所在目录

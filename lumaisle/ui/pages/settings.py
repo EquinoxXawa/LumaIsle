@@ -335,7 +335,7 @@ class SettingsPage(Page):
         grid.setVerticalSpacing(6)
         keys = []
         for pg in getattr(self.ctx, "pages", {}).values():
-            if pg.key in ("home", "settings", "privacy_notice", "proxy_notice"):
+            if pg.key in ("home", "settings", "privacy_notice", "proxy_notice", "mail_notice", "agent_notice"):
                 continue
             keys.append((pg.key, pg.title))
         for i, (key, title) in enumerate(keys):

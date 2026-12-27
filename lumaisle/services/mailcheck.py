@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import imaplib
+import email
+from email.header import decode_header, make_header
 import re
 import time
 import traceback
@@ -49,6 +51,7 @@ def thunderbird_running() -> bool:
 
 class MailCheckService(QtCore.QObject):
     new_mail = QtCore.Signal(str, int)        # 账户, 新邮件数
+    new_mail_detail = QtCore.Signal(dict)     # 账户/发件人/主题/新邮件数
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -82,7 +85,16 @@ class MailCheckService(QtCore.QObject):
         run_bg(self._check_all, accts, on_done=self._done, on_error=lambda e: setattr(self, "_busy", False))
 
     @staticmethod
-    def _unseen(a: dict) -> set:
+    def _decode_header(value) -> str:
+        if not value:
+            return ""
+        try:
+            return str(make_header(decode_header(str(value)))).strip()
+        except Exception:  # noqa: BLE001
+            return str(value).strip()
+
+    @staticmethod
+    def _unseen(a: dict):
         m = imaplib.IMAP4_SSL(a["host"], int(a.get("port") or 993), timeout=20)
         try:
             m.login(a["user"], a["password"])
@@ -94,7 +106,25 @@ class MailCheckService(QtCore.QObject):
                 pass
             m.select("INBOX", readonly=True)
             typ, data = m.uid("search", None, "UNSEEN")
-            return set((data[0] or b"").split()) if typ == "OK" else set()
+            uids = set((data[0] or b"").split()) if typ == "OK" else set()
+            meta = {}
+            # 只取最新 5 封未读邮件的发件人/主题用于灵动岛提示，不读取正文
+            for uid in sorted(uids, reverse=True)[:5]:
+                try:
+                    typ, parts = m.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                    if typ != "OK":
+                        continue
+                    for part in parts or []:
+                        if isinstance(part, tuple) and len(part) >= 2:
+                            msg = email.message_from_bytes(part[1])
+                            meta[uid] = {
+                                "from": MailCheckService._decode_header(msg.get("From", "")),
+                                "subject": MailCheckService._decode_header(msg.get("Subject", "")),
+                            }
+                            break
+                except Exception:  # noqa: BLE001
+                    continue
+            return uids, meta
         finally:
             try:
                 m.logout()
@@ -105,23 +135,34 @@ class MailCheckService(QtCore.QObject):
         out = []
         for a in accts:
             try:
-                out.append((a["user"], self._unseen(a)))
+                uids, meta = self._unseen(a)
+                out.append((a["user"], uids, meta))
             except Exception as e:  # noqa: BLE001
                 print(f"IMAP 检查失败 {a.get('host')}: {str(e)[:80]}")
-                out.append((a["user"], None))
+                out.append((a["user"], None, {}))
         return out
 
     def _done(self, res):
         self._busy = False
         tb = thunderbird_running()
-        for user, uids in res:
+        for user, uids, meta in res:
             if uids is None:
                 continue
             first = user not in self._known
             new = uids - self._known.get(user, set())
             self._known[user] = uids
-            if not first and new and not tb:
-                self.new_mail.emit(user, len(new))
+            if not first and new:
+                if not tb:
+                    self.new_mail.emit(user, len(new))
+                # 灵动岛邮件提示不依赖 Thunderbird 是否运行
+                for uid in sorted(new, reverse=True)[:3]:
+                    info = meta.get(uid) or {}
+                    self.new_mail_detail.emit({
+                        "account": user,
+                        "from": info.get("from", ""),
+                        "subject": info.get("subject", ""),
+                        "count": len(new),
+                    })
 
 
 _ = (time, traceback)

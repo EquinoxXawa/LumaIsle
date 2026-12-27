@@ -350,8 +350,9 @@ class Island(QtWidgets.QWidget):
 
         # ---- 展开内容 ----
         self.content = QtWidgets.QWidget(self)
+        NOTICE_KEYS = ("privacy_notice", "proxy_notice", "mail_notice", "agent_notice")
         self.nav = NavBar([(pg.key, pg.glyph, pg.title) for pg in pages
-                           if pg.key not in ("privacy_notice", "proxy_notice")], self.content, NAV_H)
+                           if pg.key not in NOTICE_KEYS], self.content, NAV_H)
         self.stack = QtWidgets.QStackedWidget(self.content)
         for pg in pages:
             self.stack.addWidget(pg)
@@ -565,7 +566,7 @@ class Island(QtWidgets.QWidget):
     def refresh_pages(self):
         hidden = cfg.get("island.hidden_pages") or []
         items = [(pg.key, pg.glyph, pg.title) for pg in self.pages
-                 if pg.key not in ("privacy_notice", "proxy_notice")
+                 if pg.key not in ("privacy_notice", "proxy_notice", "mail_notice", "agent_notice")
                  and (pg.key == "home" or pg.key not in hidden)]
         current = self._page_key if any(key == self._page_key for key, _, _ in items) else "home"
         self.nav.set_items(items, current)
@@ -741,6 +742,65 @@ class Island(QtWidgets.QWidget):
         if not getattr(self, "_proxy_was_expanded", False):
             if not self.pinned():
                 self.collapse()
+
+    def _show_info_notice(self, key: str, apply, duration_ms: int):
+        """邮件 / Agent 状态提醒的通用展示逻辑：短暂复用展开态后恢复原页面。"""
+        pg = self.page_by_key.get(key)
+        if pg is None:
+            return
+        try:
+            apply(pg)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import winsound
+            chime = _ensure_privacy_chime()
+            if chime:
+                winsound.PlaySound(chime, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            else:
+                winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        except Exception:  # noqa: BLE001
+            pass
+        attr = key.replace("_notice", "")
+        prev = self._page_key
+        if prev in ("privacy_notice", "proxy_notice", "mail_notice", "agent_notice"):
+            prev = getattr(self, f"_{attr}_prev", getattr(self, "_privacy_prev", "home"))
+        setattr(self, f"_{attr}_prev", prev if prev in self.page_by_key else "home")
+        setattr(self, f"_{attr}_was_expanded", bool(self.expanded))
+        self.locks.add(key)
+        if self.expanded:
+            self.show_page(key)
+        else:
+            self.expand(key)
+        old_timer = getattr(self, f"_{attr}_timer", None)
+        if old_timer is not None:
+            old_timer.stop()
+        timer = QtCore.QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda k=key: self._close_info_notice(k))
+        setattr(self, f"_{attr}_timer", timer)
+        timer.start(max(1000, int(duration_ms)))
+
+    def _close_info_notice(self, key: str):
+        attr = key.replace("_notice", "")
+        self.locks.discard(key)
+        if self._page_key == key:
+            self.show_page(getattr(self, f"_{attr}_prev", "home"))
+        if not getattr(self, f"_{attr}_was_expanded", False):
+            if not self.pinned():
+                self.collapse()
+
+    def show_mail_notice(self, item: dict, duration_ms: int = 6000):
+        self._show_info_notice("mail_notice", lambda pg: pg.set_item(item), duration_ms)
+
+    def _close_mail_notice(self):
+        self._close_info_notice("mail_notice")
+
+    def show_agent_notice(self, kind: str, info: dict, duration_ms: int = 6500):
+        self._show_info_notice("agent_notice", lambda pg: pg.set_state(kind, info), duration_ms)
+
+    def _close_agent_notice(self):
+        self._close_info_notice("agent_notice")
 
     def _defer_show(self, pg, delay_ms: int | None = None):
         """页面的数据刷新稍后执行，让形变动画先跑起来。"""

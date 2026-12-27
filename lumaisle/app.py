@@ -182,6 +182,7 @@ def main():
     from .services.clash import ClashService
     from .services.clipboard import ClipboardService
     from .services.mailcheck import MailCheckService
+    from .services.agentwatch import AgentWatchService
     from .services.media import MediaService
     from .services.updater import UpdateService
     from .services.hotfix import HotfixService
@@ -203,6 +204,8 @@ def main():
     from .ui.pages.info import StocksPage, WeatherPage
     from .ui.pages.system import ControlsPage, styled_menu
     from .ui.pages.insight import PrivacyNoticePage, ProxyNoticePage, ProxyPage, SystemPage
+    from .ui.pages.notices import MailNoticePage, AgentNoticePage
+    from .ui.pages.agents import AgentPage
     from .ui.pages.devices import DeviceBatteryPage
     from .ui.pages.settings import SettingsPage
     from .ui.pages.tools import ClipboardPage, TranslatePage
@@ -237,6 +240,7 @@ def main():
     ctx.lyrics = LyricsService()
     ctx.clipboard = ClipboardService()
     ctx.mailcheck = MailCheckService()
+    ctx.agents = AgentWatchService()
     from .live.service import LiveService
     ctx.live = LiveService()
     from .learn.service import LearnService
@@ -249,7 +253,8 @@ def main():
     pages = [HomePage(ctx), MessagesPage(ctx), StocksPage(ctx), WeatherPage(ctx), ProxyPage(ctx),
              SystemPage(ctx), DeviceBatteryPage(ctx), ControlsPage(ctx),
              ClipboardPage(ctx), TranslatePage(ctx), UsagePage(ctx), LyricsPage(ctx),
-             PrivacyNoticePage(ctx), ProxyNoticePage(ctx)]
+             PrivacyNoticePage(ctx), ProxyNoticePage(ctx), MailNoticePage(ctx), AgentNoticePage(ctx),
+             AgentPage(ctx)]
     ctx.pages = {p.key: p for p in pages}
     # SettingsPage 需要读取 ctx.pages 生成“显示页面”按钮，必须等页面字典建立后再创建
     settings_page = SettingsPage(ctx)
@@ -276,6 +281,7 @@ def main():
         ("windows", ctx.windows, True, "core"), ("notify", ctx.notify, True, "core"),
         ("translate", ctx.translate, True, "core"), ("clipboard", ctx.clipboard, True, "core"),
         ("mailcheck", ctx.mailcheck, True, "core"), ("learn", ctx.learn, True, "core"),
+        ("agents", ctx.agents, True, "core"),
         ("privacy", ctx.privacy, True, "privacy"), ("stash", ctx.stash, True, "core"),
         ("downloads", ctx.downloads, True, "core"),
         ("weather", ctx.weather, False, "background"),
@@ -539,6 +545,19 @@ def main():
     island.flash.connect(ctx.notify.on_flash)
     ctx.mailcheck.new_mail.connect(lambda user, n: ctx.notify._emit(
         {"kind": "mail", "name": "邮件", "source": "imap", "time": time.time()}))
+
+    def on_mail_detail(item):
+        if cfg.get("mail.notice_enabled", True):
+            island.show_mail_notice(item, int(cfg.get("mail.notice_duration_ms", 6000)))
+
+    ctx.mailcheck.new_mail_detail.connect(on_mail_detail)
+    ctx.agents.changed.connect(P["agents"].set_data)
+    ctx.agents.attention.connect(
+        lambda info: cfg.get("agents.notice", True) and island.show_agent_notice(
+            "need", info, int(cfg.get("agents.notice_duration_ms", 6500))))
+    ctx.agents.finished.connect(
+        lambda info: cfg.get("agents.notice", True) and island.show_agent_notice(
+            "done", info, int(cfg.get("agents.notice_duration_ms", 6500))))
 
     # ---------------- 股票 ----------------
     ctx.stocks.updated.connect(P["stock"].set_data)
@@ -870,7 +889,7 @@ def main():
     island.show()
     _names = ["media", "audio", "update", "hotfix", "brightness", "radio", "windows", "notify", "weather", "clash",
               "translate", "clipboard", "mailcheck", "learn", "perf", "privacy", "devices",
-              "stash", "downloads"]
+              "stash", "downloads", "agents"]
     if "stock" in island.nav.keys():
         _names.append("stocks")
     ctx.lifecycle.start(_names)
