@@ -313,6 +313,12 @@ class SettingsPage(Page):
         self.b_duration = self._btn("切换", self._cycle_duration)
         self.v_duration = Label("", 10.5, level=2, num=True)
         rows.append(self._row("警示展示时长", hbox(self.v_duration, self.b_duration, spacing=8)))
+        self.v_mail_duration = Label("", 10.5, level=2, num=True)
+        self.b_mail_duration = self._btn("切换", lambda: self._cycle_notice_duration("mail.notice_duration_ms"))
+        rows.append(self._row("邮件提醒时长", hbox(self.v_mail_duration, self.b_mail_duration, spacing=8)))
+        self.v_agent_duration = Label("", 10.5, level=2, num=True)
+        self.b_agent_duration = self._btn("切换", lambda: self._cycle_notice_duration("agents.notice_duration_ms"))
+        rows.append(self._row("Agent 提醒时长", hbox(self.v_agent_duration, self.b_agent_duration, spacing=8)))
         self.privacy_status = Label("当前：未占用", 10.5, level=2)
         rows.append(self._row("当前设备状态", self.privacy_status))
         self.privacy_history = Label("近 24 小时：暂无设备访问记录", 10, level=3, wrap=True)
@@ -499,6 +505,15 @@ class SettingsPage(Page):
         vals = [3000, 5200, 8000]
         cur = int(cfg.get("privacy.duration_ms", 5200) or 5200)
         cfg.set("privacy.duration_ms", vals[(vals.index(cur) + 1) % len(vals)] if cur in vals else vals[1])
+        self.refresh()
+
+    def _cycle_notice_duration(self, key: str):
+        vals = [1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000]
+        try:
+            cur = int(cfg.get(key, 3000) or 3000)
+        except (TypeError, ValueError):
+            cur = 3000
+        cfg.set(key, vals[(vals.index(cur) + 1) % len(vals)] if cur in vals else 3000)
         self.refresh()
 
     def _toggle_page(self, key: str):
@@ -778,6 +793,8 @@ class SettingsPage(Page):
         if hasattr(self, "v_duration"):
             ms = int(cfg.get("privacy.duration_ms", 5200) or 5200)
             self.v_duration.setText(f"{ms / 1000:.1f}s")
+            self.v_mail_duration.setText(f"{int(cfg.get('mail.notice_duration_ms', 3000) or 3000) / 1000:.1f}s")
+            self.v_agent_duration.setText(f"{int(cfg.get('agents.notice_duration_ms', 3000) or 3000) / 1000:.1f}s")
             items = list(getattr(getattr(self.ctx, "privacy", None), "items", []) or [])
             if items:
                 names = "、".join(dict.fromkeys(f"{x.get('device')}（{friendly_app(x.get('app'))}）" for x in items))

@@ -73,7 +73,7 @@ def styled_menu(parent=None) -> QtWidgets.QMenu:
 
 
 class ControlsPage(Page):
-    key, glyph, title, height = "ctl", G.SLIDERS, "控制", 326
+    key, glyph, title, height = "ctl", G.SLIDERS, "控制", 286
     POWER_PLANS = [
         ("381b4222-f694-41f0-9685-ff5bb260df2e", "平衡"),
         ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "高性能"),
@@ -97,11 +97,6 @@ class ControlsPage(Page):
         self.bt.clicked.connect(lambda: self._toggle("bt"))
         self.proxy.clicked.connect(lambda: ctx.clash.set_sysproxy(not self._clash.get("sysproxy")))
         self.tun.clicked.connect(lambda: ctx.clash.set_tun(not self._clash.get("tun")))
-        grid = QtWidgets.QGridLayout()
-        grid.setSpacing(8)
-        for i, t in enumerate((self.wifi, self.bt, self.proxy, self.tun)):
-            grid.addWidget(t, i // 2, i % 2)
-
         # Clash 卡片
         self.card = Card(radius=18)
         self.mode = Segmented([n for _, n in MODES])
@@ -142,15 +137,20 @@ class ControlsPage(Page):
         self._kbd_timer.start()
         self.card.setLayout(vbox(hbox(self.clash_state, None, self.speed, openv, spacing=6),
                                  hbox(self.mode, None, self.node, spacing=8), spacing=6, margins=(14, 10, 10, 10)))
-        left = vbox(self.vol, self.bri, self.card, None, spacing=8)
         for w in (self.card, self.proxy, self.tun):
             w.hide()
-        gw = QtWidgets.QWidget()
-        gw.setLayout(grid)
-        gw.setFixedWidth(270)
-        right = vbox(None, gw, self.kbd, None, spacing=8)
-        quick = hbox(Label("快捷", 11, level=3), self.btn_shot, self.btn_rec, None, self.out_btn, spacing=8)
-        self.setLayout(vbox(hbox((left, 1), right, spacing=10), sys_row, quick, spacing=8))
+        # 对称、紧凑的分层布局：滑块双列 → 网络双卡 → 键盘条 → 系统条 → 快捷条
+        self.kbd_bg = Card(radius=14)
+        self.kbd_bg.setLayout(hbox(self.kbd, spacing=0, margins=(12, 4, 12, 4)))
+        quick = hbox((self.btn_shot, 1), (self.btn_rec, 1), None, self.out_btn, spacing=8)
+        self.setLayout(vbox(
+            hbox((self.vol, 1), (self.bri, 1), spacing=12),
+            hbox((self.wifi, 1), (self.bt, 1), spacing=10),
+            self.kbd_bg,
+            sys_row,
+            quick,
+            spacing=8
+        ))
         self._refresh_mic_mute(silent=True)
         self._refresh_power_mode()
 

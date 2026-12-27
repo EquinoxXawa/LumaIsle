@@ -28,8 +28,26 @@ DOMAINS = {"qq.com": 0, "foxmail.com": 0, "163.com": 1, "126.com": 2, "gmail.com
            "icloud.com": 5, "me.com": 5, "mac.com": 5}
 
 
+class ElidedLabel(QtWidgets.QLabel):
+    """单行状态栏：超长自动省略，完整文字放进 tooltip，避免撑出固定高度页面。"""
+
+    def setText(self, text):
+        text = str(text or "")
+        super().setText(text)
+        self.setToolTip(text)
+
+    def paintEvent(self, e):
+        p = QtGui.QPainter(self)
+        p.setFont(self.font())
+        p.setPen(self.palette().color(QtGui.QPalette.ColorRole.WindowText))
+        fm = QtGui.QFontMetrics(self.font())
+        text = fm.elidedText(self.text(), QtCore.Qt.TextElideMode.ElideRight, max(10, self.width() - 4))
+        p.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, text)
+        p.end()
+
+
 class MailAccountsPage(Page):
-    key, glyph, title, height = "mail_accounts", G.MAIL, "邮箱", 418
+    key, glyph, title, height = "mail_accounts", G.MAIL, "邮箱", 448
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -68,9 +86,10 @@ class MailAccountsPage(Page):
         self.b_pick.clicked.connect(self._next_account)
         self.b_del = PillButton("删除账户", G.TRASH, height=30)
         self.b_del.clicked.connect(self._delete)
-        self.l_status = QtWidgets.QLabel("选择服务商，输入邮箱和授权码即可；服务器地址会自动配置。")
+        self.l_status = ElidedLabel("选择服务商，输入邮箱和授权码即可；服务器地址会自动配置。")
         self.l_status.setFont(ui_font(10.5))
-        self.l_status.setWordWrap(True)
+        self.l_status.setWordWrap(False)
+        self.l_status.setFixedHeight(24)
 
         def row(label, *ws, gap=6):
             lab = QtWidgets.QLabel(label)
@@ -90,7 +109,7 @@ class MailAccountsPage(Page):
             self.row_host,
             hbox(self.b_save, self.b_pick, self.b_del, None),
             self.l_status,
-            None, spacing=7, margins=(20, 64, 20, 14))
+            None, spacing=6, margins=(20, 62, 20, 18))
         self.setLayout(lay)
         self._provider_changed(0)
         self._style()
