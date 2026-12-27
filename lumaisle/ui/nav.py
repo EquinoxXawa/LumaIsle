@@ -75,7 +75,9 @@ class NavBar(QtWidgets.QWidget):
         self.full_w = [ICON_W + fm.horizontalAdvance(label) + 46 for _, _, label in items]
         self.w = [Spring(ICON_W, 560, 0.98, 0.05) for _ in items]
         self.hover = [Spring(0, 560, 1.0, 0.01) for _ in items]
-        self.w[self.index].snap(self.full_w[self.index])
+        # 所有图标固定等宽槽位：切页时不再“长变短/短变长”，间距始终一致
+        for s in self.w:
+            s.snap(ICON_W)
         self._hover_i = -1
         self.update()
 
@@ -87,9 +89,8 @@ class NavBar(QtWidgets.QWidget):
         if i == self.index:
             return
         self.index = i
-        for j, s in enumerate(self.w):
-            s.to(self.full_w[j] if j == i else ICON_W, 560, 0.98)
-        self._kick()
+        # 只切换选中下划线与颜色，不改任何项的宽度/位置，避免图标挤压与跳跃
+        self.update()
         if emit:
             self.changed.emit(key)
 
@@ -122,12 +123,8 @@ class NavBar(QtWidgets.QWidget):
         """自适应顶栏布局：优先让当前项在播放器封面上方对齐；若空间不足
         （页面全开 / 标签较长 / 窗口较窄），自动改用居中压缩布局，保证
         每一项都留在导航栏内且互不重叠。"""
-        if animated:
-            widths = [max(ICON_W * 0.7, s.x) for s in self.w]
-        else:
-            # 点击命中使用目标布局宽度（当前项展开，其余收起）：快速连点时
-            # 图标虽然还在弹簧位移中，但点击坐标按稳定后的位置判断，不会“点空/点错”。
-            widths = [self.full_w[i] if i == self.index else ICON_W for i in range(len(self.w))]
+        # 始终使用固定等宽槽位，动画/点击命中/选中态布局完全一致
+        widths = [ICON_W for _ in self.w]
         n = len(widths)
         if n == 0:
             return []
