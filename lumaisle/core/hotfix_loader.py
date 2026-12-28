@@ -27,8 +27,11 @@ def compatible_version(version: str) -> bool:
     m = re.fullmatch(re.escape(APP_VERSION) + r"\.(\d+)", text)
     if not m:
         return False
-    # 1.5.2-hotfix.1 / .2 的覆盖层仍引用已移除的 usage 页面，源码已包含其修复，禁止再加载
-    return int(m.group(1)) > 2
+    # 1.5.2-hotfix.1 / .2 的覆盖层仍引用已移除的 usage 页面，源码已包含其修复，禁止再加载。
+    # 1.6.0 起的正式版本允许任意从 1 开始的修复序号（旧版本残留的 1.5.2-hotfix.1/.2 仍被拒绝）。
+    if APP_VERSION == "1.5.2-hotfix" and int(m.group(1)) <= 2:
+        return False
+    return True
 
 
 def read_state() -> dict[str, Any] | None:
