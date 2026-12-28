@@ -437,18 +437,18 @@ class CompactView:
             self._lyr_state = "idle"
 
     def set_lyrics_state(self, state: str):
-        """歌词加载状态：loading=同步中，none=暂无歌词；不再退回到歌名占位。"""
-        if state not in ("idle", "loading", "none", "ready"):
+        """歌词加载状态：loading=同步中，none=暂无歌词，error=加载失败（后台仍会重试）。"""
+        if state not in ("idle", "loading", "none", "error", "ready"):
             state = "idle"
         if state == self._lyr_state:
             return
         self._lyr_state = state
         now = time.monotonic()
-        if state in ("loading", "none"):
+        if state in ("loading", "none", "error"):
             self.lyrics = None
             # 保留 _lyr_idx/_lyr_cur 以便旧歌词平滑淡出
             self._lyr_w_from = self._anim_lyric_width(now)
-            self._lyr_w_to = 360.0 if state == "loading" else 300.0
+            self._lyr_w_to = 360.0 if state == "loading" else (330.0 if state == "error" else 300.0)
             self._lyr_w_t = now
         elif state == "idle":
             self._lyr_w_from = self._anim_lyric_width(now)
@@ -1014,7 +1014,12 @@ class CompactView:
                 line, tr = "", ""
         else:
             # 还没有歌词时不显示歌名占位（旧版会闪成“歌名 · 歌手”空白行）
-            status_text = "歌词同步中…" if self._lyr_state == "loading" else "暂无歌词"
+            if self._lyr_state == "loading":
+                status_text = "歌词同步中…"
+            elif self._lyr_state == "error":
+                status_text = "歌词加载失败，稍后重试"
+            else:
+                status_text = "暂无歌词"
             preview_mode = True
             line, tr = "", ""
             next_line, next_in = "", None

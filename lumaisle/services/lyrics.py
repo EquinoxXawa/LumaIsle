@@ -185,6 +185,7 @@ class Lyrics:
 
 class LyricsService(QtCore.QObject):
     ready = QtCore.Signal(str)
+    failed = QtCore.Signal(str)
     RETRY_SECONDS = 12.0
 
     def __init__(self, parent=None):
@@ -275,7 +276,9 @@ class LyricsService(QtCore.QObject):
                     self._meta.pop(next(iter(self._meta)))
         if failed:
             QtCore.QTimer.singleShot(int(self.RETRY_SECONDS * 1000), lambda k=k: self._retry(k))
-        self.ready.emit(k)
+            self.failed.emit(k)
+        else:
+            self.ready.emit(k)
 
     def _retry(self, k: str):
         with self._lock:

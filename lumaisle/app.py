@@ -360,6 +360,9 @@ def main():
                     compact.set_lyrics(lyr)
             elif ctx.lyrics.cached(k):
                 compact.set_lyrics_state("none")
+            elif compact._lyr_state in ("error", "loading"):
+                # 同一首歌等待网络/重试期间保持现有状态，避免 error 又被媒体轮询覆盖回 loading
+                pass
             else:
                 compact.set_lyrics_state("loading")
 
@@ -368,6 +371,13 @@ def main():
             update_lyrics(compact.media)
             island._kick()
     ctx.lyrics.ready.connect(on_lyrics_ready)
+
+    def on_lyrics_failed(k):
+        if k == media_st["lyr"]:
+            # 网络失败时立即退出“同步中”，避免界面长时间卡住；后台仍会自动重试
+            compact.set_lyrics_state("error")
+            island._kick()
+    ctx.lyrics.failed.connect(on_lyrics_failed)
 
     def on_media(m):
         compact.set_media(m)
