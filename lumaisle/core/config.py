@@ -5,13 +5,40 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtCore
 
-ROOT = Path(__file__).resolve().parents[2]
+def _resolve_root() -> Path:
+    """Find the real project/install root.
+
+    A hotfix module lives under ``data/hotfix/versions/<ver>/lumaisle/...`` and
+    must still treat the real app directory (where run.pyw / assets / config.json
+    live) as ROOT, otherwise icons and user config disappear while a hotfix is
+    active.
+    """
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent)
+    try:
+        argv0 = Path(sys.argv[0]).resolve()
+        if argv0.parent != Path.cwd() or argv0.exists():
+            candidates.append(argv0.parent)
+    except Exception:
+        pass
+    here = Path(__file__).resolve().parents[2]
+    candidates.append(here)
+    for start in candidates:
+        for p in (start, *start.parents):
+            if (p / "run.pyw").is_file() and (p / "lumaisle").is_dir():
+                return p
+    return here
+
+
+ROOT = _resolve_root()
 CONFIG_PATH = ROOT / "config.json"
 CONFIG_BACKUP = ROOT / "config.backup.json"
 DATA_DIR = ROOT / "data"
