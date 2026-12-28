@@ -104,21 +104,52 @@ class MailNoticePage(NoticePage):
     accent_hex = "#F59E0B"
     close_method = "_close_mail_notice"
 
+    @staticmethod
+    def webmail_url(account: str) -> str:
+        domain = (account or "").rsplit("@", 1)[-1].lower().strip()
+        table = {
+            "163.com": "https://mail.163.com/",
+            "126.com": "https://mail.126.com/",
+            "yeah.net": "https://mail.yeah.net/",
+            "qq.com": "https://mail.qq.com/",
+            "foxmail.com": "https://mail.qq.com/",
+            "gmail.com": "https://mail.google.com/",
+            "outlook.com": "https://outlook.live.com/mail/",
+            "hotmail.com": "https://outlook.live.com/mail/",
+            "live.com": "https://outlook.live.com/mail/",
+            "icloud.com": "https://www.icloud.com/mail/",
+        }
+        return table.get(domain, "https://mail.163.com/")
+
     def set_item(self, item: dict):
         item = item if isinstance(item, dict) else {}
         sender = str(item.get("from") or "未知发件人")
         subject = str(item.get("subject") or "（无主题）")
         account = str(item.get("account") or "")
         count = max(1, int(item.get("count") or 1))
+        self._account = account
         self.set_info(
             "● 新邮件提醒",
             f"收到 {count} 封新邮件" if count > 1 else "收到新邮件",
             f"发件人：{sender}",
             f"主题：{subject}",
             f"账户：{account}" if account else "",
-            "仅作邮件提醒：不读取正文、不自动标记已读，也不会替你打开邮件。点击此卡片可收起。",
+            "点击此卡片一键打开邮箱网页版；仅作邮件提醒，不读取正文、不自动标记已读。",
             self.accent_hex, G.MAIL,
         )
+
+    def mousePressEvent(self, e):
+        url = self.webmail_url(getattr(self, "_account", ""))
+        try:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+        except Exception:  # noqa: BLE001
+            pass
+        isl = getattr(self.ctx, "island", None)
+        if isl is not None:
+            try:
+                isl._close_mail_notice()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class AgentNoticePage(NoticePage):

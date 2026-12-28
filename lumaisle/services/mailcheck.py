@@ -221,9 +221,10 @@ class MailCheckService(QtCore.QObject):
             accts = thunderbird_accounts()
             if accts:
                 cfg.set("mail.imap", accts)
-        sec = max(30, int(cfg.get("mail.interval_s") or 120))
+        # 及时提醒：默认 15 秒轮询；旧配置若仍是 120 等大值，也限制在 60 秒内
+        sec = max(10, min(60, int(cfg.get("mail.interval_s") or 15)))
         self._timer.start(sec * 1000)
-        QtCore.QTimer.singleShot(8000, self.check)
+        QtCore.QTimer.singleShot(3500, self.check)
 
     def stop(self):
         self._timer.stop()

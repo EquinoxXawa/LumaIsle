@@ -144,7 +144,7 @@ DEFAULTS: dict = {
         },
     },
     "mail": {
-        "interval_s": 120,
+        "interval_s": 15,          # 轮询间隔（秒）；新邮件提醒需要及时
         # IMAP 账户（首次运行自动从 Thunderbird 读取服务器和用户名）；填入授权码 / 应用专用密码后才会检查
         "imap": [],
         "notice_enabled": True,        # 新邮件在灵动岛弹出类似隐私提醒的卡片
