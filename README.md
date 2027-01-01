@@ -10,6 +10,7 @@
   <a href="https://github.com/EquinoxXawa/LumaIsle/releases/latest"><img src="docs/showcase/nav/download.svg" width="284" alt="下载 Windows 版 · 前往最新正式版"></a>
   <a href="docs/showcase/motion/lumaisle.mp4"><img src="docs/showcase/nav/demo.svg" width="284" alt="观看约 20 秒的无声演示 · MP4"></a><br>
   <a href="#安装"><img src="docs/showcase/nav/start.svg" width="140" alt="安装指南"></a>
+  <a href="#初见光屿"><img src="docs/showcase/nav/guide.svg" width="140" alt="初见光屿 · 新手引导实录"></a>
   <a href="#界面图集"><img src="docs/showcase/nav/gallery.svg" width="140" alt="界面图集"></a>
   <a href="#快捷操作"><img src="docs/showcase/nav/keys.svg" width="140" alt="快捷操作"></a>
   <a href="#english"><img src="docs/showcase/nav/english.svg" width="140" alt="English"></a>
@@ -26,7 +27,7 @@
   <sub>歌词继续滚动，Agent 的检查结果在下方展开。</sub>
 </p>
 
-> **开发版实拍**　使用演示数据。工作室、光寻等功能可能尚未发布，请以正式版说明为准。
+> **开发版实拍**　画面使用演示数据。新版开场、五步引导和模块中心等功能可能尚未包含在 `main` 或最新安装包中。下载前请查看对应版本的发布说明。
 
 ## 在屏幕边缘
 
@@ -57,6 +58,7 @@
 
 - 通过 Windows 媒体会话控制已有播放器。可切换流光、黑胶、纯净三种外观，也可以把播放台拖到桌面上。
 - 普通 LRC 按行切换；YRC 或增强 LRC 有逐词时间戳时，按时间轴高亮。支持绑定本地原文、译文和罗马音文件。
+- **开发版**优先从你选择的本地目录查找歌词。新配置默认关闭在线匹配；在「模块中心 → 隐私」开启后，曲目信息才会用于在线查找。
 - 只有一首歌不同步，就校准这一首；同一个播放器总是慢半拍，再调整播放器偏移。译文和跳转能力取决于歌词源与播放器。
 
 ### 02　写代码时，等一条结果
@@ -85,16 +87,50 @@
 | ![麦克风使用提示和访问记录入口](docs/showcase/screens/privacy.webp) | ![截图后可选择识别文字、暂存或复制图片](docs/showcase/screens/capture.webp) |
 | 查看使用中的应用，或打开系统权限设置。 | 选「识别文字」后才调用 Windows 本机 OCR。 |
 
+## 初见光屿
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/screens/welcome.webp">
+    <img src="docs/showcase/motion/first-light.gif" width="560" alt="一束微光在屏幕边缘展开，小脸睁眼，随岛身进入灯塔旁的欢迎页。">
+  </picture>
+  <br>
+  <sub>首次启动 · 开发版实录。日常启动时，小脸会停在时钟旁。</sub>
+</p>
+
+先点一下「移近」或「移开」，看看光屿怎么展开、收起。再选一个主页，试试海面从月港变成晨雾的样子。**鼠标移开，引导也会等你读完。**
+
+<p align="center">
+  <a href="docs/showcase/motion/first-light.mp4"><img src="docs/showcase/nav/first-light.svg" width="284" alt="观看 21 秒无声实录：从小脸苏醒、五步设置到进入主页"></a>
+</p>
+
+<details>
+<summary><strong>逐步看原图</strong>　选布局、试颜色、决定权限，再试一条光寻指令</summary>
+
+<p align="center"><img src="docs/showcase/screens/welcome.webp" width="580" alt="第一步：点选移近、滚动和移开，预览鼠标操作"></p>
+
+| 02　常用的内容放前面 | 03　点一张风景，预览配色 |
+| :---: | :---: |
+| ![日常陪伴、开发工作台、沉浸音乐、效率与学习四种主页预设](docs/showcase/screens/guide-layout.webp) | ![月港、晨雾、余晖、深海四张主题预览卡片](docs/showcase/screens/guide-themes.webp) |
+| **04　需要什么，再打开什么** | **05　试试光寻能做什么** |
+| ![剪贴板、应用通知、本地 Agent、下载检测均未勾选](docs/showcase/screens/guide-access.webp) | ![光寻在引导内将 12 千米换算为英里](docs/showcase/screens/guide-finder.webp) |
+
+- **先试，不执行。** 在这里点 `15m` 不会启动计时，点 `12 km` 不会改写剪贴板，点「天气 上海」也不会联网。
+- **最后再保存。** 新用户可以不选任何可选服务。点「进入光屿」才会应用更改；点「跳过」或「不保存」会放弃这次选择。
+- **随时重看。** 在「模块中心 → 体验」选择「重播开场与引导」。只想重看教程，可从「工作室 → 偏好」进入。常驻展开或减少动效时会跳过开场。
+
+</details>
+
 ## 界面图集
 
 展开感兴趣的场景，点击截图查看大图。以下均为 Windows 桌面窗口，包括窄屏下的单列布局。
 
 <details>
-<summary><strong>从第一次启动到自己的主页</strong>　引导、主题、卡片编排与窄屏</summary>
+<summary><strong>把主页调成自己喜欢的样子</strong>　主题、卡片编排与窄屏</summary>
 
-| 首次启动 · 可跳过的五步引导 | 晨雾 · 浅色主页 |
+| 月港 · 深色主页 | 晨雾 · 浅色主页 |
 | :---: | :---: |
-| ![首次打开的初见光屿引导](docs/showcase/screens/welcome.webp) | ![晨雾主题下的媒体与天气卡片](docs/showcase/screens/light.webp) |
+| ![月港主题下的媒体与天气卡片](docs/showcase/screens/home.webp) | ![晨雾主题下的媒体与天气卡片](docs/showcase/screens/light.webp) |
 | **主页编排 · 拖动排序与列数** | **主题工作室 · 配色、圆角与字体** |
 | ![主页卡片预设和排序](docs/showcase/screens/layout.webp) | ![主题工作室的色板、撤销和导入导出](docs/showcase/screens/studio.webp) |
 
@@ -171,7 +207,7 @@
 <details>
 <summary><strong>这些画面是怎样拍的？</strong>　截图来源与演示边界</summary>
 
-在 Windows 上从隔离的源码副本运行 `run.pyw`，通过 Qt 事件循环实际切页、点击、输入和触发通知，直接抓取 LumaIsle 窗口。静态截图按 200% 缩放采集并无损转码；动图和视频只做取景、缩放、背景衬底、剪辑和编码。顶部灯塔插画是品牌图，演示曲目《灯塔来信》的封面和双语文字为本次展示创作。
+在 Windows 上从隔离的源码副本运行 `run.pyw`，通过 Qt 事件循环实际切页、点击、输入和触发通知，直接抓取 LumaIsle 窗口。新手引导按 150% 缩放采集，其余静态截图按 200% 缩放采集，均无损转码；动图和视频只做取景、缩放、背景衬底、剪辑和编码。顶部灯塔插画是品牌图，演示曲目《灯塔来信》的封面和双语文字为本次展示创作。
 
 展示使用样例媒体会话、任务、天气、系统读数及消息等输入，不含个人桌面、账户、真实会话或第三方音乐。画面可用于了解交互方式，不代表外部服务已连接，也不是性能基准。
 
@@ -194,6 +230,7 @@
 1. 点「下载 Windows 版」，在 **Assets** 中下载 `LumaIsle-<版本>-windows-x64.exe`。不要把源码压缩包当作安装包。
 2. 运行安装向导。默认目录为 `%LOCALAPPDATA%\Programs\LumaIsle`。从开始菜单打开 **LumaIsle**。
 3. 把鼠标移到屏幕边缘的光屿上。找不到某个功能时，先看导航栏的 **…** 或托盘菜单。
+4. 如果你的版本提供「模块中心」，可在「设置 → 外观 → 模块中心」按需启用剪贴板、Agent、系统通知与下载检测。
 
 <details>
 <summary><strong>从源码运行</strong>　Python 3.10+ · Windows x64</summary>
@@ -232,11 +269,12 @@ cd LumaIsle
 | 邮箱 | 在邮箱页添加支持 IMAP 的账户。按提供商要求使用应用专用密码或授权码，不要把凭据贴到 Issue。 |
 | 共享屏幕 | 隐私提示依赖 Windows 提供的状态，不会阻止录制，也无法保证识别所有工具。演示前可开启隐藏敏感正文，并检查「参与截图与远控」。 |
 | 截图与剪贴板 | 已知截图工具复制新图片时可询问处理方式，不自动上传或识别。剪贴板历史仍可能保存在本机，可在工作室偏好中关闭截图询问。 |
-| 更新 | 完整版检查与热修复分开。适用的热修复会自动下载、校验，并在下次启动时加载。 |
+| 更新 | 普通版本可选择是否升级。只有支持签名更新策略的安装版低于指定最低版本时，才会自动下载并要求确认升级。热修复独立自动下载、校验，重启生效。 |
 
 配置字段见 `config.example.json`。请勿公开 `config.json`、`.credentials.yaml`、`data/` 或包含个人信息的日志。卸载前建议先关闭自启动、退出程序并备份本机数据。
 
 <p align="center">
+  <a href="#初见光屿"><img src="docs/showcase/nav/guide.svg" width="140" alt="查看首次设置与可选权限"></a>
   <a href="config.example.json"><img src="docs/showcase/nav/example.svg" alt="配置示例 config.example.json"></a>
 </p>
 
@@ -292,7 +330,7 @@ cd LumaIsle
   <a href="docs/showcase/motion/lumaisle.mp4"><img src="docs/showcase/nav/demo-en.svg" width="284" alt="Watch the 20-second silent demo"></a>
 </p>
 
-The screenshots show a development build running on Windows with sample data. Some features may not yet be in a published build. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. Licensed under Apache 2.0.
+The screenshots show a development build running on Windows with sample data. The new first-run guide lets you preview layouts, themes and optional services before saving. These changes may not be in `main` or the latest installer yet. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. Licensed under Apache 2.0.
 
 <p align="center">
   <a href="https://github.com/EquinoxXawa/LumaIsle/issues"><img src="docs/showcase/nav/report.svg" alt="Report an issue"></a>
