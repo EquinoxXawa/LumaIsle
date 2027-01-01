@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="78" viewBox="0 0 920 78" role="img" aria-label="返回页首" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei UI,PingFang SC,Noto Sans CJK SC,Arial,sans-serif">
+  <title>返回页首</title>
+  <defs><linearGradient id="sea"><stop offset="0.000" stop-color="#719acf"/><stop offset="0.250" stop-color="#79d9d8"/><stop offset="0.500" stop-color="#71e8bc"/><stop offset="0.750" stop-color="#83c3dd"/><stop offset="1.000" stop-color="#9692d6"/></linearGradient><radialGradient id="glow"><stop stop-color="#77f1dd" stop-opacity=".52"/><stop offset="1" stop-color="#72c6ee" stop-opacity="0"/></radialGradient>
+  <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".2" stop-color="white"/><stop offset=".8" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient><mask id="edge"><rect width="920" height="84" fill="url(#fade)"/></mask></defs>
+  <style>
+    @keyframes blink {0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.14)}}
+    @keyframes sail {0%{stroke-dashoffset:110}100%{stroke-dashoffset:-960}}
+    @media (prefers-reduced-motion:no-preference){.eyes{animation:blink 5.4s ease-in-out infinite}.beam{animation:sail 8s linear infinite}}
+  </style>
+  <g fill="none" stroke="url(#sea)" mask="url(#edge)">
+  <path opacity="0.65" d="M0 38Q110 63 212 37T446 40Q550 58.0 678 34T920 39"/>
+  <path class="beam" d="M0 38Q110 63 212 37T446 40Q550 58.0 678 34T920 39" stroke-width="2.5" stroke-dasharray="68 1020" stroke-linecap="round"/>
+  <path opacity="0.54" d="M0 40Q110 59 212 35T446 40Q550 59.6 678 36T920 36"/>
+  <path opacity="0.43" d="M0 42Q110 55 212 33T446 40Q550 61.2 678 38T920 33"/>
+  <path opacity="0.31" d="M0 44Q110 51 212 31T446 40Q550 62.8 678 40T920 30"/>
+  <path opacity="0.20" d="M0 46Q110 47 212 29T446 40Q550 64.4 678 42T920 27"/>
+  </g>
+  <rect x="409" y="18" width="102" height="44" rx="22" fill="#10213b" stroke="#46607c"/>
+  <ellipse cx="460" cy="40" rx="42" ry="22" fill="url(#glow)"/>
+  <g transform="translate(460 40)"><g class="eyes" fill="#e6fffc"><rect x="-15" y="-8" width="10" height="16" rx="5"/><rect x="5" y="-8" width="10" height="16" rx="5"/></g></g>
+  <g transform="translate(519 28) scale(1.0000)" color="#5599ae" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M5 15l7-7 7 7"/></g>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="148" height="44" viewBox="0 0 148 44" role="img" aria-label="界面手册" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei UI,PingFang SC,Noto Sans CJK SC,Arial,sans-serif">
+  <title>界面手册</title>
+  <style>@media (prefers-color-scheme:light){rect.base{fill:#f0f5f7;stroke:#d7e4e9}text{fill:#213a51}g{color:#287472}}</style>
+  <rect class="base" x="3.5" y="3.5" width="141" height="37" rx="13" fill="#152941" stroke="#364e68"/>
+  <g transform="translate(16 13) scale(0.7500)" color="#79e1d6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="M12 6Q8 3 2 4v15q6-1 10 1 4-2 10-1V4q-6-1-10 2v14"/></g>
+  <text x="81.0" y="27" fill="#f4f8fe" font-size="13.5" font-weight="600" letter-spacing="0.12" text-anchor="middle">界面手册</text>
+  <g transform="translate(122 15) scale(0.5833)" color="#9eb8cb" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="M6 18 18 6M6 6h12v12"/></g>
+</svg>

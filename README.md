@@ -1,27 +1,32 @@
-<h1 align="center">
-  <img src="docs/showcase/brand/lighthouse.png" width="100%" alt="LumaIsle 光屿 · 把歌词、任务和提醒，收进屏幕边缘。">
-</h1>
-
+<a name="lumaisle"></a>
 <p align="center">
-  <a href="#安装"><img src="docs/showcase/brand/windows.svg" height="28" alt="Windows 10 / 11 · x64"></a>
-  <a href="requirements.txt"><img src="docs/showcase/brand/python.svg" height="28" alt="Python 3.10+"></a>
-  <a href="#开发与许可"><img src="docs/showcase/brand/qt.svg" height="28" alt="PySide6"></a>
-  <a href="LICENSE"><img src="docs/showcase/brand/license.svg" height="28" alt="Apache 2.0"></a>
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/showcase/brand/headland.png">
+    <img src="docs/showcase/brand/lighthouse.png" width="100%" alt="LumaIsle 光屿 · 把歌词、任务和提醒，收进屏幕边缘。">
+  </picture>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/EquinoxXawa/LumaIsle/releases/latest">下载 Windows 版</a></strong>　·　<a href="docs/showcase/motion/lumaisle.mp4">20 秒演示</a>　·　<a href="#界面图集">界面图集</a>　·　<a href="#安装">安装</a>　·　<a href="#快捷操作">快捷操作</a>　·　<a href="#english">English</a>
+  <a href="https://github.com/EquinoxXawa/LumaIsle/releases/latest"><img src="docs/showcase/nav/download.svg" width="284" alt="下载 Windows 版 · 前往最新正式版"></a>
+  <a href="docs/showcase/motion/lumaisle.mp4"><img src="docs/showcase/nav/demo.svg" width="284" alt="观看约 20 秒的无声演示 · MP4"></a><br>
+  <a href="#安装"><img src="docs/showcase/nav/start.svg" width="140" alt="安装指南"></a>
+  <a href="#界面图集"><img src="docs/showcase/nav/gallery.svg" width="140" alt="界面图集"></a>
+  <a href="#快捷操作"><img src="docs/showcase/nav/keys.svg" width="140" alt="快捷操作"></a>
+  <a href="#english"><img src="docs/showcase/nav/english.svg" width="140" alt="English"></a>
 </p>
 
-**LumaIsle（光屿）是一个贴在 Windows 屏幕边缘的桌面控制中心。** 平时它只占一小条位置，显示时间、天气或正在唱的那一句。把鼠标移过去，就能切歌、查看任务、调节音量；移开后，桌面又留给手头的工作。
+<p align="center"><strong>LumaIsle 光屿</strong>　·　Windows 桌面灵动岛<br>看歌词、等任务、收提醒。鼠标移近，展开桌面控制中心。</p>
 
 <p align="center">
-  <img src="docs/showcase/motion/lyrics-task.gif" width="780" alt="双语歌词继续滚动，Codex 任务完成摘要在歌词下方展开，随后收回。">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/screens/duet.webp">
+    <img src="docs/showcase/motion/lyrics-task.gif" width="780" alt="双语歌词继续滚动，Codex 任务完成摘要在歌词下方展开，随后收回。">
+  </picture>
   <br>
-  <sub>一首歌，两件事。上面继续显示歌词，下方展开 Agent 的检查结果。</sub>
+  <sub>歌词继续滚动，Agent 的检查结果在下方展开。</sub>
 </p>
 
-> **开发版预览** · 截图和动图采自实际运行的 Windows 客户端，使用隔离的演示数据。工作室、光寻等新功能可能尚未进入公开源码或安装包。已发布的功能以 [版本说明](https://github.com/EquinoxXawa/LumaIsle/releases) 为准。
+> **开发版实拍**　使用演示数据。工作室、光寻等功能可能尚未发布，请以正式版说明为准。
 
 ## 在屏幕边缘
 
@@ -34,10 +39,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/showcase/screens/home.webp" width="690" alt="展开的月港主页：海岬时钟、媒体播放、快捷操作、实时负载与今日概览">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/showcase/screens/light.webp">
+    <img src="docs/showcase/screens/home.webp" width="690" alt="展开的光屿主页：海岬时钟、媒体播放、快捷操作、实时负载与今日概览">
+  </picture>
+  <br>
+  <sub>同一座海岬，两种光线。浅色偏好下是「晨雾」，深色偏好下是「月港」。</sub>
 </p>
 
-### 听歌时，想看上一句
+### 01　听歌时，想看上一句
 
 点收起态封面，歌词页会从当前句展开。滚轮向上回看，按 <kbd>Home</kbd> 回到正在唱的那一行。播放器支持定位时，还能点一句歌词，从那里重听。
 
@@ -45,11 +55,11 @@
 | :---: | :---: |
 | ![封面取色、播放进度和音量波形](docs/showcase/screens/player.webp) | ![以当前句为中心显示双语上下文](docs/showcase/screens/lyrics.webp) |
 
-- 通过 Windows 媒体会话控制已有播放器。可切换流光、[黑胶](docs/showcase/screens/vinyl.webp)、纯净三种外观，也可以把播放台拖到桌面上。
+- 通过 Windows 媒体会话控制已有播放器。可切换流光、黑胶、纯净三种外观，也可以把播放台拖到桌面上。
 - 普通 LRC 按行切换；YRC 或增强 LRC 有逐词时间戳时，按时间轴高亮。支持绑定本地原文、译文和罗马音文件。
 - 只有一首歌不同步，就校准这一首；同一个播放器总是慢半拍，再调整播放器偏移。译文和跳转能力取决于歌词源与播放器。
 
-### 写代码时，等一条结果
+### 02　写代码时，等一条结果
 
 光屿从本机 **Codex、Claude Code、DeepSeek Harness** 的会话记录中识别任务状态。需要确认和已经完成的任务分开显示。你可以先读摘要，再回到原会话做决定。光屿只读这些记录，不代替你回复或执行命令。
 
@@ -59,10 +69,13 @@
 
 **回响**只记事件类别、目标页、时间和处理状态。可以固定一条动态，或让它十分钟后再提醒。想查看消息正文或下载记录，去对应的来源页。
 
-### 不切窗口，调低一点声音
+### 03　不切窗口，调低一点声音
 
 <p align="center">
-  <img src="docs/showcase/motion/controls.gif" width="580" alt="收起态下，音量波形随数值变化，随后切换为弧形亮度滑轨。">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/showcase/screens/volume.webp">
+    <img src="docs/showcase/motion/controls.gif" width="580" alt="收起态的音量波形，动态演示中还会切换到弧形亮度滑轨。">
+  </picture>
 </p>
 
 音量用波形表示，亮度沿弧线移动。面板已展开时，反馈临时借用导航栏，不把你带离当前页面。亮度调节需要显示器和驱动支持。
@@ -74,7 +87,7 @@
 
 ## 界面图集
 
-[查看全部原图](docs/showcase/screens/) · 这里展示的都是 Windows 桌面窗口。窄屏时，主页卡片会排成单列。
+展开感兴趣的场景，点击截图查看大图。以下均为 Windows 桌面窗口，包括窄屏下的单列布局。
 
 <details>
 <summary><strong>从第一次启动到自己的主页</strong>　引导、主题、卡片编排与窄屏</summary>
@@ -141,7 +154,9 @@
 <details>
 <summary><strong>独立桌面组件</strong>　只留下此刻需要的那一块</summary>
 
-在「工作室 → 组件」打开或收回浮窗。也可以直接拖出播放台封面，拖回主岛收纳，右键关闭。
+在「音乐」页切换到黑胶，拖出封面就能把播放台留在桌面。把浮窗拖回主岛收纳，或右键关闭。其余浮窗可以在「工作室 → 组件」中打开。
+
+<p align="center"><img src="docs/showcase/screens/vinyl.webp" width="550" alt="黑胶模式下的演示曲目与双语歌词"></p>
 
 | 音乐播放台 | 实况天气 |
 | :---: | :---: |
@@ -158,22 +173,38 @@
 
 在 Windows 上从隔离的源码副本运行 `run.pyw`，通过 Qt 事件循环实际切页、点击、输入和触发通知，直接抓取 LumaIsle 窗口。静态截图按 200% 缩放采集并无损转码；动图和视频只做取景、缩放、背景衬底、剪辑和编码。顶部灯塔插画是品牌图，演示曲目《灯塔来信》的封面和双语文字为本次展示创作。
 
-展示使用样例媒体会话、任务、天气、系统读数及消息等输入，不含个人桌面、账户、真实会话或第三方音乐。画面可用于了解交互方式，不代表外部服务已连接，也不是性能基准。 [下载无声演示](docs/showcase/motion/lumaisle.mp4)
+展示使用样例媒体会话、任务、天气、系统读数及消息等输入，不含个人桌面、账户、真实会话或第三方音乐。画面可用于了解交互方式，不代表外部服务已连接，也不是性能基准。
 
 </details>
 
+<p align="center">
+  <a href="docs/showcase/screens/"><img src="docs/showcase/nav/originals.svg" width="140" alt="查看全部原图"></a>
+  <a href="https://github.com/EquinoxXawa/LumaIsle/releases"><img src="docs/showcase/nav/release.svg" width="140" alt="版本记录"></a>
+  <a href="docs/UI.md"><img src="docs/showcase/nav/manual.svg" width="140" alt="界面手册"></a>
+</p>
+
 ## 安装
 
-**Windows 10 / 11 x64** · 普通用户推荐安装包，不需要另外安装 Python。
+<p align="center">
+  <a href="https://github.com/EquinoxXawa/LumaIsle/releases/latest"><img src="docs/showcase/nav/download.svg" width="284" alt="下载 Windows 版 · 前往最新正式版"></a>
+</p>
 
-1. 打开 [最新正式版](https://github.com/EquinoxXawa/LumaIsle/releases/latest)，在 **Assets** 中下载 `LumaIsle-<版本>-windows-x64.exe`。不要把源码压缩包当作安装包。
+**Windows 10 / 11 x64**　安装包自带运行环境，无需另外安装 Python。
+
+1. 点「下载 Windows 版」，在 **Assets** 中下载 `LumaIsle-<版本>-windows-x64.exe`。不要把源码压缩包当作安装包。
 2. 运行安装向导。默认目录为 `%LOCALAPPDATA%\Programs\LumaIsle`。从开始菜单打开 **LumaIsle**。
 3. 把鼠标移到屏幕边缘的光屿上。找不到某个功能时，先看导航栏的 **…** 或托盘菜单。
 
 <details>
 <summary><strong>从源码运行</strong>　Python 3.10+ · Windows x64</summary>
 
-安装 [Python](https://www.python.org/downloads/windows/) 和 [Git](https://git-scm.com/downloads/win)，然后在 PowerShell 中运行：
+<p align="center">
+  <a href="https://www.python.org/downloads/windows/"><img src="docs/showcase/nav/python.svg" alt="下载 Python 3.10 或更高版本"></a>
+  <a href="https://git-scm.com/downloads/win"><img src="docs/showcase/nav/git.svg" alt="下载 Git for Windows"></a>
+  <a href="requirements.txt"><img src="docs/showcase/nav/requirements.svg" alt="依赖清单 requirements.txt"></a>
+</p>
+
+安装 Python 和 Git 后，在 PowerShell 中运行：
 
 ```powershell
 git clone https://github.com/EquinoxXawa/LumaIsle.git
@@ -181,7 +212,7 @@ cd LumaIsle
 .\setup.bat
 ```
 
-脚本创建 `.venv` 并安装 [依赖](requirements.txt)。安装结束后可按提示启动，之后双击 `lumaisle.vbs` 即可。已有环境也可直接执行：
+脚本创建 `.venv` 并安装 `requirements.txt` 中的依赖。安装结束后可按提示启动，之后双击 `lumaisle.vbs` 即可。已有环境也可直接执行：
 
 ```powershell
 .\.venv\Scripts\pythonw.exe -B .\run.pyw
@@ -203,7 +234,11 @@ cd LumaIsle
 | 截图与剪贴板 | 已知截图工具复制新图片时可询问处理方式，不自动上传或识别。剪贴板历史仍可能保存在本机，可在工作室偏好中关闭截图询问。 |
 | 更新 | 完整版检查与热修复分开。适用的热修复会自动下载、校验，并在下次启动时加载。 |
 
-配置字段见 [config.example.json](config.example.json)。请勿公开 `config.json`、`.credentials.yaml`、`data/` 或包含个人信息的日志。卸载前建议先关闭自启动、退出程序并备份本机数据。
+配置字段见 `config.example.json`。请勿公开 `config.json`、`.credentials.yaml`、`data/` 或包含个人信息的日志。卸载前建议先关闭自启动、退出程序并备份本机数据。
+
+<p align="center">
+  <a href="config.example.json"><img src="docs/showcase/nav/example.svg" alt="配置示例 config.example.json"></a>
+</p>
 
 </details>
 
@@ -221,22 +256,48 @@ cd LumaIsle
 
 ## 开发与许可
 
-光屿使用 **Python 和 PySide6**。想了解一条任务如何从会话日志变成屏幕边缘的提示，可以沿着这条路径读代码：
+<p align="center">
+  <a href="#安装"><img src="docs/showcase/brand/windows.svg" height="28" alt="Windows 10 / 11 · x64"></a>
+  <a href="requirements.txt"><img src="docs/showcase/brand/python.svg" height="28" alt="Python 3.10+"></a>
+  <a href="#开发与许可"><img src="docs/showcase/brand/qt.svg" height="28" alt="PySide6"></a>
+  <a href="LICENSE"><img src="docs/showcase/brand/license.svg" height="28" alt="Apache 2.0"></a>
+</p>
 
-1. [任务监听](lumaisle/services/agentwatch.py) 读取本机会话，区分工作中、等待确认和已完成。
-2. [应用入口](lumaisle/app.py) 分发状态变化，开发版的 `WorkFeed` 将持续任务汇总到同一个入口。
-3. [岛身窗口](lumaisle/ui/island.py) 处理展开、收起和输入；[收起态绘制](lumaisle/ui/compact.py) 在同一块区域组合歌词、进度和任务状态。
+一条 Agent 提醒是怎么来到屏幕边缘的？`agentwatch.py` 从本地会话识别任务状态，`app.py` 把变化分发给窗口。`island.py` 决定何时展开，`compact.py` 决定收起后如何让歌词和进度共用一行。
 
-欢迎提交 [问题反馈](https://github.com/EquinoxXawa/LumaIsle/issues) 或 Pull Request。复现界面问题时，请附上 Windows 版本、屏幕缩放、操作步骤和脱敏截图。提交前请验证正常动效与减少动态效果两种模式。
+<p align="center">
+  <a href="lumaisle/services/agentwatch.py"><img src="docs/showcase/nav/agent.svg" width="140" alt="任务监听 agentwatch.py"></a>
+  <a href="lumaisle/app.py"><img src="docs/showcase/nav/code.svg" width="140" alt="应用入口 app.py"></a>
+  <a href="lumaisle/ui/island.py"><img src="docs/showcase/nav/island.svg" width="140" alt="窗口与交互 island.py"></a>
+  <a href="lumaisle/ui/compact.py"><img src="docs/showcase/nav/compact.svg" width="140" alt="收起态绘制 compact.py"></a>
+</p>
 
-[界面与交互说明](docs/UI.md) · [测试目录](tests/) · [版本记录](https://github.com/EquinoxXawa/LumaIsle/releases) · [项目许可](LICENSE) · [版权声明](NOTICE) · [第三方许可](THIRD_PARTY_NOTICES.md)
+欢迎反馈问题或提交 Pull Request。遇到界面异常时，请附上 Windows 版本、显示缩放、复现步骤和脱敏截图。修改动效时，请同时检查「减少动态效果」开启和关闭两种状态。
 
-由 **EquinoxX** 与贡献者维护，采用 **Apache License 2.0**。感谢所有参与测试、翻译和改进体验的人。
+<p align="center">
+  <a href="https://github.com/EquinoxXawa/LumaIsle/issues"><img src="docs/showcase/nav/issues.svg" width="140" alt="问题反馈"></a>
+  <a href="tests/"><img src="docs/showcase/nav/test.svg" width="140" alt="测试目录"></a>
+  <a href="NOTICE"><img src="docs/showcase/nav/notice.svg" width="140" alt="版权声明 NOTICE"></a>
+  <a href="THIRD_PARTY_NOTICES.md"><img src="docs/showcase/nav/third-party.svg" width="140" alt="第三方许可 THIRD_PARTY_NOTICES.md"></a>
+</p>
+
+<p align="center"><sub>由 <strong>EquinoxX</strong> 与贡献者维护　·　Apache License 2.0</sub></p>
 
 ## English
 
 **LumaIsle** is a floating desktop companion for Windows 10 and 11 (x64). A local coding task can finish while the current lyric stays on screen. Hover to open the dashboard, check system activity or adjust playback, then move away to collapse it.
 
-[Download the Windows installer](https://github.com/EquinoxXawa/LumaIsle/releases/latest) · [Watch the silent demo](docs/showcase/motion/lumaisle.mp4) · [Report an issue](https://github.com/EquinoxXawa/LumaIsle/issues)
+<p align="center">
+  <a href="https://github.com/EquinoxXawa/LumaIsle/releases/latest"><img src="docs/showcase/nav/download-en.svg" width="284" alt="Download LumaIsle for Windows x64"></a>
+  <a href="docs/showcase/motion/lumaisle.mp4"><img src="docs/showcase/nav/demo-en.svg" width="284" alt="Watch the 20-second silent demo"></a>
+</p>
 
-The screenshots show a development build running on Windows with sample data. Some features may not yet be in a published build. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. See [LICENSE](LICENSE) for the Apache 2.0 terms.
+The screenshots show a development build running on Windows with sample data. Some features may not yet be in a published build. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. Licensed under Apache 2.0.
+
+<p align="center">
+  <a href="https://github.com/EquinoxXawa/LumaIsle/issues"><img src="docs/showcase/nav/report.svg" alt="Report an issue"></a>
+</p>
+
+<p align="center">
+  <a href="#lumaisle"><img src="docs/showcase/nav/return.svg" alt="返回 LumaIsle 页首"></a>
+</p>

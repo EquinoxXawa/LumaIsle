@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="74" viewBox="0 0 304 74" role="img" aria-label="Watch demo · 00:20   /   MP4" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Microsoft YaHei UI,PingFang SC,Noto Sans CJK SC,Arial,sans-serif">
+  <title>Watch demo · 00:20   /   MP4</title>
+  <defs><linearGradient id="bg" x2="100%" y2="100%"><stop offset="0.000" stop-color="#11223e"/><stop offset="0.500" stop-color="#223c66"/><stop offset="1.000" stop-color="#373668"/></linearGradient><clipPath id="mask"><rect x="3" y="3" width="298" height="68" rx="21"/></clipPath></defs>
+  <rect x="3.5" y="3.5" width="297" height="67" rx="20.5" fill="url(#bg)" stroke="#455877"/>
+  <g clip-path="url(#mask)">
+  <style>@keyframes signal{0%,100%{transform:scaleY(.58)}50%{transform:scaleY(1.18)}}@media (prefers-reduced-motion:no-preference){.signal{transform-box:fill-box;transform-origin:center;animation:signal 2.8s ease-in-out infinite}}</style>
+  <path class="signal" style="animation-delay:-0.00s" d="M185.0 34.0v4.1" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.22"/>
+  <path class="signal" style="animation-delay:-0.19s" d="M189.1 34.3v6.2" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.28"/>
+  <path class="signal" style="animation-delay:-0.38s" d="M193.2 34.0v9.0" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.33"/>
+  <path class="signal" style="animation-delay:-0.57s" d="M197.4 34.5v8.9" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.39"/>
+  <path class="signal" style="animation-delay:-0.76s" d="M201.5 35.8v5.9" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.44"/>
+  <path class="signal" style="animation-delay:-0.95s" d="M205.6 36.0v3.7" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.50"/>
+  <path class="signal" style="animation-delay:-1.14s" d="M209.7 34.7v3.9" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.56"/>
+  <path class="signal" style="animation-delay:-1.33s" d="M213.8 32.5v5.3" stroke="#6bdcd3" stroke-width="2.5" stroke-linecap="round" opacity="0.61"/>
+  <path class="signal" style="animation-delay:-1.52s" d="M218.0 29.5v8.8" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.67"/>
+  <path class="signal" style="animation-delay:-1.71s" d="M222.1 26.6v13.0" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.72"/>
+  <path class="signal" style="animation-delay:-1.90s" d="M226.2 27.1v11.9" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.78"/>
+  <path class="signal" style="animation-delay:-2.09s" d="M230.3 30.7v5.9" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.83"/>
+  <path class="signal" style="animation-delay:-2.28s" d="M234.4 32.9v3.8" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-2.47s" d="M238.6 32.4v7.7" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-2.66s" d="M242.7 32.5v10.3" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-2.85s" d="M246.8 33.9v9.5" stroke="#9bcdf7" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-3.04s" d="M250.9 34.5v8.9" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-3.23s" d="M255.0 35.0v7.2" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-3.42s" d="M259.2 35.8v3.8" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+  <path class="signal" style="animation-delay:-3.61s" d="M263.3 32.7v7.4" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.83"/>
+  <path class="signal" style="animation-delay:-3.80s" d="M267.4 24.8v20.3" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.67"/>
+  <path class="signal" style="animation-delay:-3.99s" d="M271.5 19.9v27.7" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.50"/>
+  <path class="signal" style="animation-delay:-4.18s" d="M275.6 22.8v20.6" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.33"/>
+  <path class="signal" style="animation-delay:-4.37s" d="M279.8 28.4v9.5" stroke="#c7acfb" stroke-width="2.5" stroke-linecap="round" opacity="0.17"/>
+  </g>
+  <g transform="translate(22 22) scale(1.2083)" color="#f7fbff" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M9.8 6.9a.6.6 0 0 0-.9.5v9.2a.6.6 0 0 0 .9.5l7.4-4.6a.6.6 0 0 0 0-1Z"/></g>
+  <text x="67" y="34" fill="#f7fbff" font-size="17" font-weight="700" letter-spacing="0.35" text-anchor="start">Watch demo</text>
+  <text x="68" y="54" fill="#a4dfed" font-size="10.5" font-weight="700" letter-spacing="1.05" text-anchor="start">00:20   /   MP4</text>
+</svg>
