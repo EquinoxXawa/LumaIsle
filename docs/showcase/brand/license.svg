@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="124" height="30" viewBox="0 0 124 30" role="img" aria-label="Apache 2.0">
+  <title>Apache 2.0</title>
+  <rect width="123" height="29" x=".5" y=".5" rx="14.5" fill="#12243c" stroke="#314962"/>
+  <g transform="translate(13 8)" fill="#c4baff"><path d="M7 0 14 3v4c0 4-4 6-7 7C4 13 0 11 0 7V3Z"/><path d="m4 7 2 2 4-4" stroke="#142338" stroke-width="1.6" fill="none"/></g>
+  <text x="74.5" y="20" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600" fill="#e7f3ff">Apache 2.0</text>
+</svg>
