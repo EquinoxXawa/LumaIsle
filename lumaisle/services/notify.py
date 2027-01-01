@@ -174,6 +174,7 @@ class NotifyService(QtCore.QObject):
         ui(lambda: None)  # 让 bg 的 invoker 在主线程创建（否则 on_done 回调发不回来）
         self.counts: dict[str, int] = {}
         self.history: list[dict] = []
+        self._event_seq = 0
         self._last_by_kind: dict[str, float] = {}
         self._last_mail_toast = 0.0
         self._max_id: int | None = None
@@ -202,6 +203,8 @@ class NotifyService(QtCore.QObject):
 
     def stop(self):
         self._running = False
+        self._max_id=None
+        self._inbox_state=None
         self._timer.stop()
         self._mail_timer.stop()
 
@@ -212,17 +215,21 @@ class NotifyService(QtCore.QObject):
             self.counts_changed.emit(dict(self.counts))
 
     def open(self, kind: str):
+        accepted=False
         path = cfg.get(f"notify.open.{kind}") or next(
             (exe for exe, m in (cfg.get("notify.flash_processes") or {}).items() if m.get("kind") == kind), "")
         if path:
             opener = getattr(self, "opener", None)     # app.py 注入：已打开则切换窗口
             if opener is not None:
-                opener(expand(path))
+                accepted=opener(expand(path)) in ('focused','launched',True)
             else:
-                launch(expand(path))
-        self.clear(kind)
+                accepted=launch(expand(path))
+        if accepted:
+            self.clear(kind)
+        return accepted
 
     def on_flash(self, hwnd: int):
+        if not self._running:return
         try:
             exe = exe_of_hwnd(int(hwnd))
             if not exe:
@@ -240,17 +247,32 @@ class NotifyService(QtCore.QObject):
 
     # ---------- internal ----------
     def _emit(self, d: dict):
+        # Signal(dict) 跨过 Qt 时可能复制字典，不能依赖 Python 对象地址定位消息。
+        name=d.get('name')
+        mode=cfg.get('notify.policies',{}).get(name)
+        if mode=='off':return
+        if mode in ('summary','dot'):
+            d={k:v for k,v in d.items() if k in ('source','kind','name','time')}
+        self._event_seq += 1
+        d = dict(d, event_id=self._event_seq)
         kind = d["kind"]
         self._last_by_kind[kind] = time.time()
         if kind == "mail":
             d.pop("sender", None)
             if d.get("source") == "toast":
                 self._last_mail_toast = time.time()
-        self.history.insert(0, d)
-        del self.history[HISTORY_MAX:]
+        if self.keep(d):
+            self.history.insert(0, d)
+            del self.history[HISTORY_MAX:]
         self.counts[kind] = self.counts.get(kind, 0) + 1
-        self.notified.emit(d)
+        if mode!='dot':self.notified.emit(d)
         self.counts_changed.emit(dict(self.counts))
+
+    @staticmethod
+    def keep(d):
+        name=d.get('name')
+        return (cfg.get('notify.policies',{}).get(name)!='dot' and
+                name not in cfg.get('notify.no_history',[]))
 
     @staticmethod
     def _map_handler(primary: str, apps: dict):
@@ -313,12 +335,24 @@ class NotifyService(QtCore.QObject):
             return None
         m = self._map_handler(str(primary or ""), apps)
         if not m:
-            return None
+            normalized=str(primary or '').casefold()
+            for word,label in [('telegram','Telegram'),('discord','Discord'),('slack','Slack'),('msteams','Teams'),
+                               ('ms-teams','Teams'),('outlook','Outlook'),('whatsapp','WhatsApp'),('zoom','Zoom'),
+                               ('feishu','飞书'),('dingtalk','钉钉'),('lark','Lark'),('wemeet','腾讯会议')]:
+                if word in normalized:
+                    m={'kind':'other','name':label}
+                    break
+        if not m:return None
+        mode=cfg.get('notify.policies',{}).get(m.get('name'),'full' if m.get('kind') in ('mail','wechat','qq') else 'summary')
+        if mode=='off':return None
         kind = m.get("kind", "other")
         d = {"kind": kind, "name": m.get("name", kind), "source": "toast",
              "time": filetime_to_epoch(arrival)}
-        if kind in ("qq", "wechat"):
+        if mode in ('summary','dot'):return d
+        if kind in ("qq", "wechat", "other"):
             texts = toast_texts(payload)
+            from ..core.preferences import sensitive
+            if cfg.get('public.sensitive',True) and sensitive(' '.join(texts)):return d
             if texts:
                 app_names = {str(m.get("name") or ""), "QQ", "微信", "WeChat", "Weixin"}
                 if len(texts) >= 3 and texts[0] in app_names:
@@ -334,6 +368,7 @@ class NotifyService(QtCore.QObject):
     def _on_rows(self, rows):
         self._busy = False
         rows, initial = rows
+        if not self._running:return
         if not rows:
             return
         apps = cfg.get("notify.toast_apps") or {}
@@ -345,7 +380,7 @@ class NotifyService(QtCore.QObject):
             for row in reversed(rows):
                 try:
                     d = self._event_from_row(row, apps)
-                    if d:
+                    if d and self.keep(d):
                         self.history.insert(0, d)
                         del self.history[HISTORY_MAX:]
                 except Exception:  # noqa: BLE001
@@ -402,6 +437,7 @@ class NotifyService(QtCore.QObject):
 
     def _on_inbox(self, st):
         self._mail_busy = False
+        if not self._running:return
         if st is None:
             return
         prev = self._inbox_state

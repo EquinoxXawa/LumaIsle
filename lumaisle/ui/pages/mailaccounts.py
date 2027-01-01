@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.config import cfg
 from ...core.secret import protect
-from ..theme import G, W, theme, ui_font
+from ..theme import G, UI, W, theme, ui_font
 from ..widgets import LineEdit, PillButton, hbox, paint_glass, vbox
 from .base import Page
 
@@ -60,7 +60,8 @@ class MailAccountsPage(Page):
 
         self.cb_provider = QtWidgets.QComboBox()
         self.cb_provider.addItems([p[0] for p in PROVIDERS])
-        self.cb_provider.setFixedHeight(32)
+        self.cb_provider.setFixedHeight(UI.FIELD_HEIGHT)
+        self.cb_provider.setAccessibleName("邮箱服务商")
         self.cb_provider.setFont(ui_font(12))
         self.cb_provider.currentIndexChanged.connect(self._provider_changed)
 
@@ -70,7 +71,7 @@ class MailAccountsPage(Page):
         self.e_name = LineEdit("账户备注（可选）")
         self.e_host = LineEdit("IMAP 服务器")
         self.e_port = LineEdit("993")
-        self.e_port.setFixedWidth(78)
+        self.e_port.setFixedWidth(70)
         for e in (self.e_user, self.e_pass, self.e_name, self.e_host, self.e_port):
             e.focus_wanted.connect(self.want_focus)
         self.e_user.editingFinished.connect(self._detect_provider)
@@ -82,13 +83,19 @@ class MailAccountsPage(Page):
         self._adv_open = False
         self.b_save = PillButton("一键保存并托管", G.CHECK, height=30, primary=True)
         self.b_save.clicked.connect(self._save)
-        self.b_pick = PillButton("已有账户", G.MAIL, height=30)
-        self.b_pick.clicked.connect(self._next_account)
+        self.b_pick = QtWidgets.QComboBox()
+        self.b_pick.setAccessibleName("切换托管账户或新增")
+        self.b_pick.setFixedHeight(32)
+        self.b_pick.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.b_pick.activated.connect(self._choose)
+        self._results = {}
         self.b_del = PillButton("删除账户", G.TRASH, height=30)
         self.b_del.clicked.connect(self._delete)
         self.l_status = ElidedLabel("选择服务商，输入邮箱和授权码即可；服务器地址会自动配置。")
         self.l_status.setFont(ui_font(10.5))
         self.l_status.setWordWrap(False)
+        self.l_status.setMinimumWidth(0)
+        self.l_status.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
         self.l_status.setFixedHeight(24)
 
         def row(label, *ws, gap=6):
@@ -101,29 +108,51 @@ class MailAccountsPage(Page):
         self.row_pass = row("授权码", self.e_pass, self.b_auth, gap=6)
         self.row_host = row("服务器", self.e_host, self.e_port)
         self.row_port = self.e_port
+        self._buttons = QtWidgets.QGridLayout()
+        self._buttons.addWidget(self.b_save, 0, 0)
+        self._buttons.addWidget(self.b_del, 0, 2)
+        self._buttons.setColumnStretch(1, 1)
+        self._narrow = False
         lay = vbox(
+            self.b_pick,
             row("服务商", self.cb_provider, self.b_adv),
             row("邮箱", self.e_user),
             self.row_pass,
             row("备注", self.e_name),
             self.row_host,
-            hbox(self.b_save, self.b_pick, self.b_del, None),
+            self._buttons,
             self.l_status,
-            None, spacing=6, margins=(20, 62, 20, 18))
+            None, spacing=UI.GAP, margins=(20, 76, 20, 34))
         self.setLayout(lay)
         self._provider_changed(0)
+        theme.changed.connect(self._style)
         self._style()
         self.refresh()
+
+    def adapt_width(self, width):
+        narrow = width < UI.NARROW
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        self.height = 468 if narrow else 448
+        self.layout().setContentsMargins(12 if narrow else 20, 76, 12 if narrow else 20, 34)
+        for label in self._labels:
+            label.setFixedWidth(47 if narrow else 66)
+        self.b_adv.setMaximumWidth(106 if narrow else 170)
 
     def _style(self):
         fg = theme.qss_color(theme.text2())
         for lab in self._labels:
             lab.setStyleSheet(f"color:{fg};background:transparent;")
         self.l_status.setStyleSheet(f"color:{fg};background:transparent;")
+        bg, ink, selected = theme.menu_qss()
         self.cb_provider.setStyleSheet(
-            f"QComboBox{{background:rgba(255,255,255,20);border:1px solid rgba(255,255,255,35);"
-            f"border-radius:14px;padding:0 12px;color:{theme.qss_color(theme.text())};}}"
-            f"QComboBox QAbstractItemView{{background:#1d2142;color:#fff;selection-background-color:{theme.qss_color(theme.tint())};}}")
+            f"QComboBox{{background:{theme.qss_color(theme.card())};border:1px solid {theme.qss_color(theme.stroke(True))};"
+            f"border-radius:{UI.FIELD_RADIUS}px;padding:0 12px;color:{theme.text().name()};}}"
+            f"QComboBox:focus{{border-color:{theme.accent_text().name()}}}"
+            f"QComboBox QAbstractItemView{{background:{bg};color:{ink};selection-color:{ink};selection-background-color:{selected};}}")
+        self.b_pick.setStyleSheet(self.cb_provider.styleSheet())
+        self.update()
 
     def _idx(self) -> int:
         return max(0, min(self.cb_provider.currentIndex(), len(PROVIDERS) - 1))
@@ -154,7 +183,7 @@ class MailAccountsPage(Page):
 
     def _detect_provider(self):
         s = self.e_user.text().strip().lower()
-        if "@" not in s:
+        if "@" not in s or self._idx() == len(PROVIDERS)-1:
             return
         dom = s.rsplit("@", 1)[-1]
         if dom in DOMAINS:
@@ -174,26 +203,48 @@ class MailAccountsPage(Page):
     def refresh(self):
         self._accounts = self._accounts_load()
         self._sel = max(0, min(self._sel, max(0, len(self._accounts) - 1)))
-        if self._accounts:
-            a = self._accounts[self._sel]
-            self.b_pick.set_text(f"切换：{a.get('name') or a.get('user')}"[:18])
-            self.b_del.setEnabled(True)
-        else:
-            self.b_pick.set_text("暂无已托管账户")
-            self.b_del.setEnabled(False)
-
-    def _next_account(self):
-        if not self._accounts:
+        if self.b_pick.view().isVisible():
             return
-        self._sel = (self._sel + 1) % len(self._accounts)
+        self.b_pick.clear()
+        self.b_pick.addItem("＋ 新增邮箱账户")
+        for account in self._accounts:
+            name = account.get('name') or account.get('user', '')
+            result = self._results.get(self._identity(account), '未检查')
+            self.b_pick.addItem(f"{result}   /   {name}   ·   {account.get('user', '')} @ {account.get('host', '')}")
+            self.b_pick.setItemData(self.b_pick.count()-1, self.b_pick.itemText(self.b_pick.count()-1),
+                                    QtCore.Qt.ItemDataRole.ToolTipRole)
+        if self._accounts and not getattr(self, '_new', False):
+            self.b_pick.setCurrentIndex(self._sel + 1)
+            if not getattr(self, '_loaded', False):
+                self._choose(self._sel + 1)
+        self.b_del.setEnabled(self.b_pick.currentIndex() > 0)
+
+    @staticmethod
+    def _identity(item):
+        return (str(item.get('user', '')).casefold(), str(item.get('host', '')).casefold())
+
+    def _choose(self, index):
+        self._loaded = True
+        self._new = index == 0
+        self.b_del.setEnabled(not self._new)
+        self.e_pass.clear()
+        self.e_name.clear()
+        self.e_user.clear()
+        if self._new:
+            self.cb_provider.setCurrentIndex(0)
+            self._provider_changed(0)
+            self.l_status.setText("输入邮箱地址和应用授权码，保存后开始检查。")
+            return
+        self._sel = index - 1
         a = self._accounts[self._sel]
+        idx = next((i for i, provider in enumerate(PROVIDERS) if provider[1] == a.get('host')), len(PROVIDERS)-1)
+        self.cb_provider.setCurrentIndex(idx)
         self.e_user.setText(str(a.get("user") or ""))
         self.e_name.setText(str(a.get("name") or ""))
         self.e_host.setText(str(a.get("host") or ""))
         self.e_port.setText(str(a.get("port") or 993))
         self.e_pass.clear()
         self.e_pass.setPlaceholderText("已保存凭据（留空表示不修改）；输入新授权码可更新")
-        self.b_pick.set_text(f"切换：{a.get('name') or a.get('user')}"[:18])
         self.l_status.setText(f"已选择：{a.get('user', '')} @ {a.get('host', '')}")
 
     def _save(self):
@@ -204,7 +255,10 @@ class MailAccountsPage(Page):
         try:
             port = int(self.e_port.text().strip() or 993)
         except ValueError:
-            port = 993
+            port = 0
+        if not 1 <= port <= 65535:
+            self.l_status.setText("端口须为 1 到 65535 的整数")
+            return
         if not user or "@" not in user:
             self.l_status.setText("请填写完整邮箱地址")
             return
@@ -232,9 +286,15 @@ class MailAccountsPage(Page):
             old.pop("password", None)
         else:
             accts.append(item)
+        self._sel = accts.index(old) if old else len(accts)-1
+        self._new = False
+        self._loaded = False
         cfg.set("mail.imap", accts, save=True)
         self.refresh()
         self.e_pass.clear()
+        if not cfg.get('access.mailcheck') or cfg.get('public.pause'):
+            self.l_status.setText('账户已保存 · 请到模块中心开启邮箱检查')
+            return
         self.l_status.setText("已加密保存并开始托管，正在后台检查未读邮件…")
         try:
             self.ctx.mailcheck.check()
@@ -252,6 +312,8 @@ class MailAccountsPage(Page):
         lines = []
         for r in results:
             user = str(r.get("user") or "邮箱")
+            mode = '实时推送' if summary.get('idle') else '定时检查'
+            self._results[self._identity(r)] = "连接失败" if r.get("error") else f"{mode} · 未读 {int(r.get('unread') or 0)}"
             if r.get("error"):
                 lines.append(f"{user}：连接失败（{r['error'][:70]}）")
             else:
@@ -260,18 +322,31 @@ class MailAccountsPage(Page):
         if (summary or {}).get("thunderbird"):
             lines.append("Thunderbird 正在运行，本轮仅检查不重复提醒")
         stamp = time.strftime("%H:%M:%S", time.localtime(float((summary or {}).get("time") or time.time())))
-        self.l_status.setText(f"检查完成 {stamp} · " + "；".join(lines))
+        self.refresh()
+        if any(r.get('error') for r in results):
+            mode = '检查异常'
+        self.l_status.setText(f"{mode} {stamp} · " + "；".join(lines))
 
     def _delete(self):
-        if not self._accounts:
+        if not self._accounts or self.b_pick.currentIndex() <= 0:
             return
         a = self._accounts[self._sel]
         user = str(a.get("user", ""))
         host = str(a.get("host", ""))
+        if not self.confirm("删除账户", f"移除 {user}（{host}）的本机配置和已保存的授权码？\n此操作不会删除服务器上的邮件。"):
+            return
         cfg.set("mail.imap", [x for x in self._accounts_load()
                               if not (str(x.get("user", "")).lower() == user.lower()
                                       and str(x.get("host", "")) == host)], save=True)
+        if self.e_user.text().strip().casefold() == user.casefold():
+            self.e_user.clear()
+            self.e_pass.clear()
+            self.e_name.clear()
+            self._provider_changed(self._idx())
+        self._loaded = False
+        self._results.pop(self._identity(a), None)
         self.refresh()
+        self.ctx.mailcheck.check()
         self.l_status.setText(f"已删除：{user}")
 
     def on_show(self):
@@ -286,12 +361,12 @@ class MailAccountsPage(Page):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.preferred_height()
         p.setFont(ui_font(15, W.DemiBold))
-        p.setPen(QtGui.QColor("#FFFFFF"))
+        p.setPen(theme.text())
         p.drawText(18, 30, "邮箱托管")
         p.setFont(ui_font(10.5))
-        p.setPen(QtGui.QColor(255, 255, 255, 170))
-        p.drawText(18, 50, f"分级一键登录 · 已托管 {len(self._accounts)} 个账户 · 只检查未读邮件标题")
-        paint_glass(p, QtCore.QRectF(10, 58, w - 20, h - 66), rad=16, alpha=0.55)
-        p.setPen(QtGui.QColor(255, 255, 255, 140))
-        p.drawText(18, h - 8, "凭据使用 Windows DPAPI 加密，仅当前用户可解密；不读取正文、不标记已读")
+        p.setPen(theme.text2())
+        p.drawText(18, 50, f"已托管 {len(self._accounts)} 个账户 · 仅检查未读邮件标题")
+        paint_glass(p, QtCore.QRectF(8, 62, w - 16, h - 96), rad=UI.CARD_RADIUS, alpha=0.75)
+        p.setPen(theme.text2())
+        p.drawText(16, h - 12, "凭据仅在本机加密保存 · 不读取正文，不标记已读")
         p.end()

@@ -17,7 +17,6 @@ import argparse
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -32,14 +31,16 @@ from lumaisle.core.version import APP_VERSION, GITHUB_OWNER, GITHUB_REPO  # noqa
 
 
 def git(*args: str, check: bool = True):
-    exe = shutil.which("git") or r"C:\Users\sunsh\AppData\Local\GitHubDesktop\app-3.6.5\resources\app\git\cmd\git.exe"
+    from release import find_git
+    exe = find_git()
     return subprocess.run([exe, "-C", str(ROOT), *args], text=True, capture_output=True, check=check)
 
 
 def credential_token() -> str:
+    from release import find_git
     data = "protocol=https\nhost=github.com\n\n"
     out = subprocess.run(
-        [shutil.which("git") or r"C:\Users\sunsh\AppData\Local\GitHubDesktop\app-3.6.5\resources\app\git\cmd\git.exe",
+        [find_git(),
          "credential", "fill"], input=data, text=True, capture_output=True, check=True
     ).stdout
     for line in out.splitlines():
@@ -106,8 +107,11 @@ def build_zip(version: str, files: list[str]) -> Path:
         if not (rel.startswith("lumaisle/") and rel.endswith(".py") and p.is_file()):
             raise SystemExit(f"非法热修复文件: {raw}")
         manifest[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    from publisher_key import signer
+    payload = dict(version=version,files=manifest)
+    payload['signature'] = signer()('hotfix',payload)
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("hotfix.json", json.dumps({"version": version, "files": manifest},
+        zf.writestr("hotfix.json", json.dumps(payload,
                                               ensure_ascii=False, indent=2))
         for rel in manifest:
             zf.write(ROOT / rel, rel)
@@ -148,7 +152,7 @@ def main() -> int:
     if not args.build_only:
         if git("status", "--porcelain").stdout.strip():
             git("add", "-A")
-            git("commit", "-m", f"hotfix: v{version}")
+            git("commit", "-m", f"发布光屿热修复 v{version}")
         push_with_retry("main")
     out = build_zip(version, files)
     if args.build_only:
@@ -163,7 +167,7 @@ def main() -> int:
             "\n".join(f"- `{rel}`" for rel in files) +
             "\n\n运行中的 LumaIsle 会自动检测并安装本热修复；已安装完整包的用户无需重新下载。")
     release = api("POST", f"/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases", token, {
-        "tag_name": tag, "target_commitish": "main", "name": f"LumaIsle Hotfix v{version}",
+        "tag_name": tag, "target_commitish": "main", "name": f"光屿热修复 v{version}",
         "body": body, "draft": True, "prerelease": True,
     })
     upload_asset(release["upload_url"], token, out)

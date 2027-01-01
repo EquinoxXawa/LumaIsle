@@ -44,7 +44,9 @@ def main() -> int:
         payload.append((path, rel))
     out = Path(args.out) if args.out else ROOT / "dist" / f"LumaIsle-{args.version}-hotfix.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
+    from publisher_key import signer
     manifest = {"version": args.version, "files": files}
+    manifest['signature'] = signer()('hotfix', manifest)
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("hotfix.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         for path, rel in payload:

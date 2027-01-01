@@ -40,8 +40,11 @@ _APP_ALIASES = {
 def friendly_app(app: str | None) -> str:
     """把注册表里的应用包名转换成更容易看懂的显示名。"""
     name = (app or "").strip() or "未知应用"
+    name = name.replace('#', '\\').rsplit('\\', 1)[-1]
     if name.lower().endswith(".exe"):
         name = name[:-4]
+        if name.lower() not in ('svchost', 'system', 'registry'):
+            return name
     base = name.split("_", 1)[0]
     alias = _APP_ALIASES.get(base)
     if alias:
@@ -114,7 +117,7 @@ class PrivacyService(QtCore.QObject):
         changed = False
         for key, item in new_map.items():
             if key not in old_map:
-                self.history.append({"ts": now, "event": "start", "kind": item.get("kind"),
+                self.history.append({"ts": item.get("started") or now, "event": "start", "kind": item.get("kind"),
                                      "device": item.get("device"), "app": item.get("app")})
                 changed = True
         for key, item in old_map.items():
@@ -123,12 +126,13 @@ class PrivacyService(QtCore.QObject):
                                      "device": item.get("device"), "app": item.get("app")})
                 changed = True
         if changed:
+            self.history.sort(key=lambda row: float(row.get("ts", 0)))
             self.history = self.history[-400:]
             self._save_history()
             self.history_changed.emit(list(self.history))
 
     @staticmethod
-    def _active(hive, path: str) -> str | None:
+    def _active(hive, path: str) -> tuple[str, float] | None:
         """活动的 LastUsedTimeStart 对应应用名（目录名或 exe 名）。"""
         try:
             key = winreg.OpenKey(hive, path)
@@ -163,7 +167,8 @@ class PrivacyService(QtCore.QObject):
             winreg.CloseKey(key)
         if not active:
             return None
-        return os.path.basename(path) or path
+        name = (os.path.basename(path) or path).rsplit('#', 1)[-1]
+        return name, max(active)/10_000_000-11644473600
 
     def _scan_kind(self, kind: str, label: str, short: str) -> list[dict]:
         out = []
@@ -192,8 +197,8 @@ class PrivacyService(QtCore.QObject):
                 path = rf"{prefix}\{n}"
                 # 子项里也可能自身有状态；嵌套目录逐级检查一层
                 app = self._active(winreg.HKEY_CURRENT_USER, path)
-                if app and app not in ("NonPackaged",):
-                    out.append({"device": label, "kind": short, "app": app})
+                if app and app[0] != "NonPackaged":
+                    out.append({"device": label, "kind": short, "app": app[0], "started": app[1]})
                 elif prefix == rf"{base}\NonPackaged":
                     pass
                 else:
@@ -214,7 +219,7 @@ class PrivacyService(QtCore.QObject):
                                 continue
                             app2 = self._active(winreg.HKEY_CURRENT_USER, rf"{path}\{sub}")
                             if app2:
-                                out.append({"device": label, "kind": short, "app": app2})
+                                out.append({"device": label, "kind": short, "app": app2[0], "started": app2[1]})
                     finally:
                         winreg.CloseKey(k2)
         return out
@@ -228,6 +233,7 @@ class PrivacyService(QtCore.QObject):
                 if key not in seen:
                     seen.add(key)
                     items.append(it)
+        items.sort(key=lambda item: item.get("started", 0), reverse=True)
         if items != self.items:
             old = list(self.items)
             self._record_change(old, items)

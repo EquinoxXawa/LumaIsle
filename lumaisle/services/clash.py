@@ -196,6 +196,8 @@ class ClashService(QtCore.QObject):
     # ---------- lifecycle ----------
     def start(self):
         if self._thread and self._thread.is_alive():
+            self._stop.clear()
+            self._wake.set()
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="lumaisle-clash", daemon=True)

@@ -198,7 +198,7 @@ _shell32 = ctypes.windll.shell32
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_VISIBLE = 0x10000000
-WS_MAXIMIZE, WS_CAPTION = 0x01000000, 0x00C00000
+WS_MAXIMIZE = 0x01000000
 WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE = 0x80, 0x40000, 0x08000000
 GW_OWNER = 4
 DWMWA_CLOAKED = 14
@@ -256,6 +256,10 @@ _u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 _u32.IsWindowVisible.argtypes = [W.HWND]
 _u32.IsWindow.argtypes = [W.HWND]
 _u32.IsIconic.argtypes = [W.HWND]
+_u32.IsZoomed.argtypes = [W.HWND]
+_u32.IsZoomed.restype = W.BOOL
+_u32.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
+_u32.ClientToScreen.argtypes = [W.HWND, ctypes.POINTER(W.POINT)]
 _u32.ShowWindow.argtypes = [W.HWND, ctypes.c_int]
 _u32.SetForegroundWindow.argtypes = [W.HWND]
 _u32.BringWindowToTop.argtypes = [W.HWND]
@@ -639,20 +643,24 @@ class WindowService(QtCore.QObject):
                 return False
             if _class(fg) in _SHELL_CLASSES:
                 return False
-            style = _u32.GetWindowLongPtrW(fg, GWL_STYLE)
-            # 普通的最大化窗口（带标题栏）不算全屏；任务栏自动隐藏时它也会铺满整个显示器
-            if style & WS_MAXIMIZE and (style & WS_CAPTION) == WS_CAPTION:
+            # 无边框最大化 + 自动隐藏任务栏时，窗口与屏幕完全等大，且没有 WS_CAPTION。
+            # 最大化是窗口状态，不应从标题栏样式或工作区大小推断。
+            if _u32.IsZoomed(fg) or _u32.GetWindowLongPtrW(fg, GWL_STYLE) & WS_MAXIMIZE:
                 return False
-            r = W.RECT()
-            if not _u32.GetWindowRect(fg, ctypes.byref(r)):
+            hm = _u32.MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+            if not hm or (own_hwnd and hm != _u32.MonitorFromWindow(own_hwnd, MONITOR_DEFAULTTONEAREST)):
                 return False
             mi = _MONITORINFO()
-            mi.cbSize = ctypes.sizeof(_MONITORINFO)
-            hm = _u32.MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
-            if not hm or not _u32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+            mi.cbSize = ctypes.sizeof(mi)
+            if not _u32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+                return False
+            # 只看真实客户区，排除系统外框、阴影以及仍然保留标题栏的窗口。
+            r, origin = W.RECT(), W.POINT()
+            if not (_u32.GetClientRect(fg, ctypes.byref(r)) and _u32.ClientToScreen(fg, ctypes.byref(origin))):
                 return False
             m = mi.rcMonitor
-            return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
+            return (origin.x <= m.left and origin.y <= m.top and
+                    origin.x + r.right >= m.right and origin.y + r.bottom >= m.bottom)
         except Exception:  # noqa: BLE001
             return False
 
@@ -717,14 +725,14 @@ class _Pdh:
         self.query = None
         self.counters = {}
 
-    def _array(self, c) -> list[tuple[str, float]]:
+    def _array(self, c, fmt=_PDH_FMT_DOUBLE) -> list[tuple[str, float]]:
         p = self.pdh
         size, count = W.DWORD(0), W.DWORD(0)
-        r = p.PdhGetFormattedCounterArrayW(c, _PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(count), None)
+        r = p.PdhGetFormattedCounterArrayW(c, fmt, ctypes.byref(size), ctypes.byref(count), None)
         if (r & 0xFFFFFFFF) != _PDH_MORE_DATA or size.value == 0:
             return []
         buf = (ctypes.c_byte * size.value)()
-        r = p.PdhGetFormattedCounterArrayW(c, _PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(count), buf)
+        r = p.PdhGetFormattedCounterArrayW(c, fmt, ctypes.byref(size), ctypes.byref(count), buf)
         if r != 0:
             return []
         items = ctypes.cast(buf, ctypes.POINTER(_PDH_FMT_COUNTERVALUE_ITEM_W))
@@ -766,14 +774,67 @@ class _Pdh:
             return None, None
 
 
+class _ProcessCounters(_Pdh):
+    """按需读取一对进程计数器快照。查询只由当前工作线程持有。"""
+    PATHS = {"pid": r"\Process(*)\ID Process", "cpu": r"\Process(*)\% Processor Time",
+             "mem": r"\Process(*)\Working Set"}
+    NOCAP100 = 0x8000  # 多核进程允许超过单核的 100%，换算为整机比例前不能截断。
+
+    @staticmethod
+    def _instances(values):
+        # PDH 可能多次返回相同的可执行文件名，不能直接转为 dict(name → value)。
+        counts = {}
+        indexed = {}
+        for name, value in values:
+            index = counts.get(name, 0)
+            indexed[name, index] = value
+            counts[name] = index + 1
+        return indexed, counts
+
+    @classmethod
+    def _join(cls, first, pids, cpu, memory, cores):
+        before, old_counts = cls._instances(first)
+        current, counts = cls._instances(pids)
+        rates, cpu_counts = cls._instances(cpu)
+        sizes, mem_counts = cls._instances(memory)
+        rows = []
+        for key, pid in current.items():
+            name, _ = key
+            # 同名进程增减、重排或某列缺失时跳过不确定的实例，等待下一次采样。
+            if not pid or name == '_Total' or before.get(key) != pid or not (
+                    counts[name] == old_counts.get(name) == cpu_counts.get(name) == mem_counts.get(name)):
+                continue
+            percent = min(100., max(0., rates[key] / cores))
+            rows.append(dict(name=name, pid=int(pid), cpu=percent, mem=int(sizes[key])))
+        return rows
+
+    def read(self, stop):
+        try:
+            if not self.pdh or not self._open() or self.counters.keys() != self.PATHS.keys():
+                raise OSError('系统未提供进程性能计数器')
+            first = self._array(self.counters['pid'])
+            if stop.wait(.25):
+                return []
+            if self.pdh.PdhCollectQueryData(self.query):
+                raise OSError('进程采样失败')
+            pids = self._array(self.counters['pid'])
+            cpu = self._array(self.counters['cpu'], _PDH_FMT_DOUBLE | self.NOCAP100)
+            memory = self._array(self.counters['mem'])
+            if not first or not pids or not cpu or not memory:
+                raise OSError('进程性能计数器暂不可用')
+            return self._join(first, pids, cpu, memory, os.cpu_count() or 1)
+        finally:
+            self.close()
+
+
 class PerfService(QtCore.QObject):
     """updated(dict): {cpu, cpu_per_core:[...], mem_pct, mem_used, mem_total, gpu(None 可),
     gpu_mem(bytes|None), net_up, net_down, disk_r, disk_w (bytes/s),
-    history: {cpu, mem, gpu, net_up, net_down}（各最近 60 个）}"""
+    history: {cpu, mem, gpu, net_up, net_down}（各最近 900 个）}"""
 
     updated = QtCore.Signal(dict)
     INTERVAL = 1.0
-    HISTORY = 60
+    HISTORY = 900
 
     def __init__(self, parent=None, per_core: bool = True):
         super().__init__(parent)
@@ -784,8 +845,6 @@ class PerfService(QtCore.QObject):
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._paused = threading.Event()
-        self._procs: dict[int, object] = {}
-        self._proc_lock = threading.Lock()
         self._last_gpu = None
 
     def start(self):
@@ -841,7 +900,7 @@ class PerfService(QtCore.QObject):
                 up = max(0.0, (net.bytes_sent - net0.bytes_sent) / dt)
                 down = max(0.0, (net.bytes_recv - net0.bytes_recv) / dt)
                 net0 = net
-                dr = dw = 0.0
+                dr = dw = None
                 try:
                     disk = psutil.disk_io_counters()
                     if disk and disk0:
@@ -861,7 +920,11 @@ class PerfService(QtCore.QObject):
                 h["gpu"].append(gpu if gpu is not None else 0.0)
                 h["net_up"].append(up)
                 h["net_down"].append(down)
-                st = {"cpu": cpu, "cpu_per_core": cores, "mem_pct": vm.percent,
+                try:
+                    battery = psutil.sensors_battery()
+                except Exception:
+                    battery = None
+                st = {"battery": battery, "cpu": cpu, "cpu_per_core": cores, "mem_pct": vm.percent,
                       "mem_used": vm.total - vm.available, "mem_total": vm.total,
                       "gpu": gpu, "gpu_mem": gpu_mem, "net_up": up, "net_down": down,
                       "disk_r": dr, "disk_w": dw,
@@ -873,38 +936,8 @@ class PerfService(QtCore.QObject):
         pdh.close()
 
     def top_processes(self, n: int = 5, by: str = "cpu") -> list[dict]:
-        """[{name, pid, cpu(占总 CPU 的 %), mem(bytes)}]；后台线程调用。
-        首次调用时 CPU 值为 0（需要两次采样），之后为两次调用间的平均值。"""
-        import psutil
-        ncpu = psutil.cpu_count() or 1
-        rows = []
-        with self._proc_lock:
-            seen = set()
-            for p in psutil.process_iter():
-                pid = p.pid
-                if pid == 0:
-                    continue
-                seen.add(pid)
-                proc = self._procs.get(pid)
-                if proc is None:
-                    proc = p
-                    self._procs[pid] = proc
-                    try:
-                        proc.cpu_percent(None)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    continue
-                try:
-                    with proc.oneshot():
-                        c = proc.cpu_percent(None) / ncpu
-                        mem = proc.memory_info().rss
-                        name = proc.name()
-                    rows.append({"name": name, "pid": pid, "cpu": c, "mem": mem})
-                except Exception:  # noqa: BLE001
-                    continue
-            for pid in list(self._procs):
-                if pid not in seen:
-                    del self._procs[pid]
-        key = "mem" if by == "mem" else "cpu"
-        rows.sort(key=lambda r: r[key], reverse=True)
+        """只在工作线程调用。一次批量查询，避免逐进程 CPU / RSS 查询长时间占用 GIL。"""
+        rows = _ProcessCounters().read(self._stop)
+        key = 'mem' if by == 'mem' else 'cpu'
+        rows.sort(key=lambda r: (r[key], r['mem']), reverse=True)
         return rows[:n]

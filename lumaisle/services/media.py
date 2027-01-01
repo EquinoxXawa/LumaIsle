@@ -42,6 +42,9 @@ _PLAYING = 4  # GlobalSystemMediaTransportControlsSessionPlaybackStatus.PLAYING
 
 _FRIENDLY = [
     ("cloudmusic", "网易云音乐"),
+    ("applemusic", "Apple Music"), ("musicbee", "MusicBee"), ("foobar2000", "foobar2000"),
+    ("kugou", "酷狗音乐"), ("kuwo", "酷我音乐"), ("soda", "汽水音乐"),
+    ("vlc", "VLC"), ("potplayer", "PotPlayer"), ("zunemusic", "Windows 媒体播放器"),
     ("bilibili", "哔哩哔哩"),
     ("chrome", "Chrome"),
     ("zen", "Zen"),
@@ -113,7 +116,12 @@ class MediaService(QtCore.QObject):
         self._track_key = None
         self._cover_tries = 0
         self._last_emit = None
+        self._last_anchor = {}
         self._netease = NeteaseLog()
+        self.available_players = ()
+        self._candidate = None
+        self._candidate_at = 0.
+        self._ne_anchor = None
 
     # ---------------- 生命周期 ----------------
     def start(self):
@@ -149,6 +157,7 @@ class MediaService(QtCore.QObject):
         finally:
             self._loop = None
             try:
+                self._mgr = self._session = None
                 loop.close()
             except Exception:  # noqa: BLE001
                 pass
@@ -170,6 +179,12 @@ class MediaService(QtCore.QObject):
 
     # ---------------- 轮询 ----------------
     def _choose(self, sessions):
+        ignored = cfg.get('media.ignored', [])
+        sessions = [s for s in sessions if s.source_app_user_model_id not in ignored]
+        pin = cfg.get('hub.pinned_player')
+        if pin:
+            pinned=[s for s in sessions if s.source_app_user_model_id == pin]
+            if pinned:sessions=pinned
         prio = [str(p).lower() for p in (cfg.get("media.priority") or [])]
 
         def rank(s):
@@ -189,15 +204,36 @@ class MediaService(QtCore.QObject):
             cands.append((0 if playing else 1, rank(s), s))
         if not cands:
             return None
-        cands.sort(key=lambda t: (t[0], t[1]))
-        return cands[0][2]
+        from .media_profile import PLAYERS, BROWSERS
+        def preference(item):
+            aid = (item[2].source_app_user_model_id or '').lower()
+            kind = 0 if any(x in aid for x in PLAYERS) else 2 if any(x in aid for x in BROWSERS) else 1
+            return item[0], item[1], kind
+        cands.sort(key=preference)
+        best=cands[0]
+        previous=getattr(self,'_session',None)
+        if previous is None:return best[2]
+        current=next((row for row in cands if row[2] is previous),None)
+        if current is None:
+            current=next((row for row in cands if row[2].source_app_user_model_id==self._session.source_app_user_model_id),None)
+        if current is None or preference(current)<=preference(best):
+            self._candidate=None
+            return current[2] if current else best[2]
+        # 短会话和浏览器自动播放不能立即抢走正在使用的播放台。
+        candidate=best[2].source_app_user_model_id
+        if candidate != self._candidate:
+            self._candidate,self._candidate_at=candidate,time.monotonic()
+        if time.monotonic()-self._candidate_at<1.25:return current[2]
+        return best[2]
 
     async def _poll(self):
         sessions = list(self._mgr.get_sessions() or [])
+        self.available_players = tuple(dict.fromkeys(s.source_app_user_model_id for s in sessions if s.source_app_user_model_id))
         s = self._choose(sessions)
         # 网易云默认不接入系统媒体控件（即使接入也没有进度），优先用它的本地日志
         ne = None
-        if cfg.get("media.netease_log", True):
+        if cfg.get("media.netease_log", True) and not any('cloudmusic' in x.lower() for x in cfg.get('media.ignored', [])) and (cfg.get('hub.pinned_player') not in self.available_players
+                or 'cloudmusic' in str(cfg.get('hub.pinned_player')).lower()):
             try:
                 self._netease.poll()
                 ne = self._netease.snapshot()
@@ -206,6 +242,7 @@ class MediaService(QtCore.QObject):
         if ne is not None:
             aid = (s.source_app_user_model_id or "").lower() if s is not None else ""
             smtc_playing = False
+            info = None
             if s is not None:
                 try:
                     info = s.get_playback_info()
@@ -216,21 +253,13 @@ class MediaService(QtCore.QObject):
                 # 网易云接入了 SMTC 时，暂停/播放状态以系统会话为准；
                 # 它的日志可能很久不写 native 播放 state，否则暂停后仍会被当成播放中。
                 if s is not None and "cloudmusic" in aid:
-                    ne = dict(ne)
-                    if not smtc_playing:
-                        prev = self.state
-                        base = float(prev.get("position") or 0.0)
-                        if prev.get("source") == "netease" and prev.get("playing"):
-                            base += max(0.0, time.monotonic() - float(prev.get("stamp") or time.monotonic()))
-                        dur = float(ne.get("duration") or 0.0)
-                        ne["playing"] = False
-                        ne["position"] = min(base, dur) if dur > 0 else base
-                        ne["stamp"] = time.monotonic()
-                    else:
-                        ne["playing"] = True
+                    ne = self._merge_clock(ne, smtc_playing)
+                else:
+                    self._ne_anchor = None
                 self._session = s if s is not None and "cloudmusic" in aid else None
-                await self._publish_netease(ne)
+                await self._publish_netease(ne, can_seek=bool(self._session and self._can_seek(info)))
                 return
+        self._ne_anchor = None
         self._session = s
         if s is None:
             st = _empty_state()
@@ -256,6 +285,12 @@ class MediaService(QtCore.QObject):
             can_prev = bool(info.controls.is_previous_enabled)
             can_next = bool(info.controls.is_next_enabled)
 
+        try:
+            rate = float(getattr(info, "playback_rate", None) or 1.)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            rate = 1.
+        if not .1 <= rate <= 5.:
+            rate = 1.
         pos = dur = 0.0
         try:
             tl = s.get_timeline_properties()
@@ -271,26 +306,37 @@ class MediaService(QtCore.QObject):
                         if lut.tzinfo is None:
                             lut = lut.replace(tzinfo=_dt.timezone.utc)
                         age = (now - lut).total_seconds()
-                        if 0 < age < 6 * 3600:
-                            pos += age
+                        if 0 < age < 6 * 3600 and (not dur or pos+age*rate <= dur+1):
+                            pos += age*rate
                 if dur > 0:
                     pos = min(pos, dur)
         except Exception:  # noqa: BLE001
             pass
 
+        try:
+            playback_type = {1:'music',2:'video'}.get(int(props.playback_type),'')
+        except (ImportError,TypeError,ValueError,AttributeError,OSError,RuntimeError):
+            playback_type = ''
+        control = getattr(info,'controls',None)
+        can_toggle = bool(control and (getattr(control,'is_play_pause_toggle_enabled',False) or
+                          getattr(control,'is_pause_enabled' if playing else 'is_play_enabled',False)))
         st = {
+            "playback_type": playback_type, "can_toggle":can_toggle,
             "has_session": True, "app_id": app_id, "app_name": friendly_name(app_id),
             "title": title, "artist": artist, "album": album, "playing": playing,
             "position": pos, "duration": dur, "stamp": time.monotonic(),
+            "can_seek": self._can_seek(info), "rate": rate,
             "can_prev": can_prev, "can_next": can_next, "song_id": "", "source": "smtc",
         }
 
+        self._publish(st)  # 封面读取不能阻塞歌词与播放时钟
         key = (app_id, title, artist, album)
         if key != self._track_key:
             self._track_key = key
             self._cover_tries = 0
             img = await self._read_cover(props)
-            self.cover_changed.emit(img)
+            if self._track_key == key:
+                self.cover_changed.emit(img)
             if img is None:
                 self._cover_tries = 1
         elif 0 < self._cover_tries < 6:
@@ -299,38 +345,75 @@ class MediaService(QtCore.QObject):
             img = await self._read_cover(props)
             if img is not None:
                 self._cover_tries = 0
-                self.cover_changed.emit(img)
-        self._publish(st)
+                if self._track_key == key:
+                    self.cover_changed.emit(img)
 
-    async def _publish_netease(self, ne: dict):
+    def _merge_clock(self, ne, playing):
+        """日志给定位锚点，SMTC 给开停状态。日志漏报暂停时不能把暂停时长算进歌词。"""
+        prev = self._ne_anchor
+        pos = ne['position']
+        if prev and prev[0]['song_id'] == ne['song_id']:
+            old, anchor = prev
+            dt = max(0., ne['stamp']-old['stamp'])
+            expected = old['position']+(dt if old['playing'] else 0.)
+            # 新定位、循环归零和真正的歌曲切换仍以播放器为准。
+            if abs(pos-expected) < .35 or (not playing and ne['playing'] and
+                    ne['duration'] and pos == ne['duration'] and pos >= old['position']):
+                pos = anchor['position']+(dt if anchor['playing'] else 0.)
+            if not ne['playing'] and ne['playing'] != old['playing']:
+                pos = ne['position']
+        if ne['duration']:
+            pos = min(pos, ne['duration'])
+        result = dict(ne, playing=playing, position=pos)
+        self._ne_anchor = (dict(ne), result)
+        return result
+
+    @staticmethod
+    def _can_seek(info) -> bool:
+        try:
+            return bool(info and info.controls and info.controls.is_playback_position_enabled)
+        except (OSError, AttributeError, RuntimeError):
+            return False
+
+    async def _publish_netease(self, ne: dict, *, can_seek=False):
         st = {
             "has_session": True, "app_id": "cloudmusic.exe", "app_name": "网易云音乐",
             "title": ne["title"], "artist": ne["artist"], "album": ne["album"], "playing": ne["playing"],
             "position": ne["position"], "duration": ne["duration"], "stamp": ne["stamp"],
+            "can_seek": can_seek,
             "can_prev": True, "can_next": True, "song_id": ne["song_id"], "source": "netease",
         }
+        self._publish(st)
         key = ("netease", ne["song_id"])
         if key != self._track_key:
             self._track_key = key
             img = None
             if ne.get("cover"):
                 img = await asyncio.get_running_loop().run_in_executor(None, _download_cover, ne["cover"])
-            self.cover_changed.emit(img)
-        self._publish(st)
+            if self._track_key == key:
+                self.cover_changed.emit(img)
 
     def _publish(self, st: dict, force: bool = False):
+        if st.get('title'):
+            from .media_profile import classify
+            st['kind']=classify(st,cfg.get('media.kinds',{}))
         cmp = {k: v for k, v in st.items() if k not in ("stamp", "position")}
-        prev = self.state
+        prev = self._last_anchor  # 对比界面正在外推的锚点，而非上一次未发布的轮询
         drift = False
         if prev.get("has_session") and st.get("has_session"):
             # 位置与外推值差太多（拖动进度、暂停时）才视为变化
             expect = prev.get("position", 0.0)
             if prev.get("playing"):
-                expect += st["stamp"] - prev.get("stamp", st["stamp"])
-            drift = abs(expect - st["position"]) > 1.5
+                expect += (st["stamp"] - prev.get("stamp", st["stamp"])) * prev.get("rate", 1.)
+            drift = abs(expect - st["position"]) > .18
+        # 有些播放器只报告一次定位，后续不断重发相同的时间。重复采样不是向后拖动。
+        if (st.get('source') == 'smtc' and st.get('playing') and cmp == self._last_emit
+                and st.get('position') == self.state.get('position')):
+            drift = False
         self.state = st
         if force or drift or cmp != self._last_emit:
             self._last_emit = cmp
+            self._last_anchor = dict(st)
             self.changed.emit(dict(st))
 
     async def _read_cover(self, props):
@@ -358,6 +441,9 @@ class MediaService(QtCore.QObject):
     # ---------------- 控制 ----------------
     def _submit(self, make_coro, fallback_vk: int | None = None):
         """在媒体线程里对当前会话执行操作；没有会话 / 会话拒绝时改发键盘媒体键。"""
+        # 固定会话或忽略来源时，禁止媒体键误控另一个播放器。
+        if cfg.get('hub.pinned_player') or cfg.get('media.ignored'):
+            fallback_vk=None
         loop = self._loop
         if loop is None or self._session is None:
             if fallback_vk is not None:
@@ -384,7 +470,14 @@ class MediaService(QtCore.QObject):
                 media_key(fallback_vk)
 
     def play_pause(self):
-        self._submit(lambda s: s.try_toggle_play_pause_async(), VK_MEDIA_PLAY_PAUSE)
+        if self.state.get('can_toggle') is False:return
+        async def toggle(session):
+            info=session.get_playback_info()
+            if getattr(info.controls,'is_play_pause_toggle_enabled',False):
+                return await session.try_toggle_play_pause_async()
+            if int(info.playback_status)==_PLAYING:return await session.try_pause_async()
+            return await session.try_play_async()
+        self._submit(toggle,VK_MEDIA_PLAY_PAUSE)
 
     def next(self):
         self._submit(lambda s: s.try_skip_next_async(), VK_MEDIA_NEXT)

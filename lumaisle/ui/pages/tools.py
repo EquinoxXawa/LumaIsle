@@ -10,250 +10,220 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ...core.config import cfg
 from ..anim import clamp
 from ..theme import G, W, icon_font, theme, ui_font
-from ..widgets import (Segmented, Card, Hoverable, IconButton, Label, LineEdit, PillButton, ScrollArea, TextEdit, hbox, painter,
-                       vbox)
+from ..widgets import (Segmented, Card, Hoverable, IconButton, Label, LineEdit, PillButton, ScrollArea, TextEdit, Themed,
+                       hbox, painter, vbox)
+from ..horizon import Stream
 from .base import Page
 
 Qt = QtCore.Qt
 
 
-class ClipRow(Hoverable):
-    """一条剪贴板记录：点击复制；右侧图钉（置顶）和 X（删除）。"""
-    pin_toggled = QtCore.Signal()
-    delete_clicked = QtCore.Signal()
-
-    def __init__(self, item: dict, parent=None):
-        super().__init__(parent)
-        self.item = item
-        self.flash = 0.0
-        th = item.get("thumb")
-        self.pm = QtGui.QPixmap.fromImage(th) if isinstance(th, QtGui.QImage) and not th.isNull() else None
-        self.setMinimumHeight(150)
-
-    def resizeEvent(self, e):
-        # 接近正方形：高度跟随宽度
-        h = max(150, round(self.width() * 0.82))
-        if self.height() != h:
-            self.setFixedHeight(h)
-        self.setMouseTracking(True)
-        self._hot = None
-
-    def _pin_rect(self):
-        return QtCore.QRectF(self.width() - 66, self.height() - 34, 26, 26)
-
-    def _del_rect(self):
-        return QtCore.QRectF(self.width() - 36, self.height() - 34, 26, 26)
-
-    def mouseMoveEvent(self, e):
-        hot = "pin" if self._pin_rect().contains(e.position()) else "del" if self._del_rect().contains(e.position()) else None
-        if hot != self._hot:
-            self._hot = hot
-            self.update()
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            if self._pin_rect().contains(e.position()):
-                self.pin_toggled.emit()
-                return
-            if self._del_rect().contains(e.position()):
-                self.delete_clicked.emit()
-                return
-        super().mouseReleaseEvent(e)
-
-    def mark_copied(self):
-        self.flash = 1.0
-        self.update()
-        def off():
-            try:
-                self.flash = 0.0
-                self.update()
-            except RuntimeError:      # 行已被重建删除
-                pass
-        QtCore.QTimer.singleShot(900, off)
-
-    def paintEvent(self, e):
-        p = painter(self)
-        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        sc = self.press_scale()
-        p.translate(r.center())
-        p.scale(sc, sc)
-        p.translate(-r.center())
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.active_pill() if self.flash else theme.card(0.75 + 0.8 * self._hover.x))
-        p.drawRoundedRect(r, 18, 18)
-        body = QtCore.QRectF(r.x() + 12, r.y() + 12, r.width() - 24, r.height() - 48)
-        if self.flash:
-            p.setFont(ui_font(14, W.DemiBold))
-            p.setPen(theme.pill_text())
-            p.drawText(body, Qt.AlignmentFlag.AlignCenter, "已复制")
-        elif self.pm is not None:
-            path = QtGui.QPainterPath()
-            path.addRoundedRect(body, 10, 10)
-            p.save()
-            p.setClipPath(path)
-            p.setBrush(theme.track())
-            p.drawRoundedRect(body, 10, 10)
-            img = self.pm.scaled(body.size().toSize() * 2, Qt.AspectRatioMode.KeepAspectRatio,
-                                 Qt.TransformationMode.SmoothTransformation)
-            img.setDevicePixelRatio(2)
-            off = QtCore.QPointF((body.width() - img.width() / 2) / 2, (body.height() - img.height() / 2) / 2)
-            p.drawPixmap(body.topLeft() + off, img)
-            p.restore()
-        else:
-            txt = " ".join((self.item.get("text") or "").split())
-            p.setFont(ui_font(12.5))
-            p.setPen(theme.text())
-            fm = QtGui.QFontMetrics(p.font())
-            lines = max(1, int(body.height() // fm.lineSpacing()))
-            # 手动按宽度断行，最多 lines 行，末行省略
-            out, cur = [], ""
-            for ch in txt:
-                if fm.horizontalAdvance(cur + ch) > body.width():
-                    out.append(cur)
-                    cur = ch
-                    if len(out) >= lines:
-                        break
-                else:
-                    cur += ch
-            if len(out) < lines and cur:
-                out.append(cur)
-            if len(out) == lines and (len("".join(out)) < len(txt)):
-                out[-1] = fm.elidedText(out[-1] + "…", Qt.TextElideMode.ElideRight, int(body.width()))
-            for i, line in enumerate(out[:lines]):
-                p.drawText(QtCore.QRectF(body.x(), body.y() + i * fm.lineSpacing(), body.width(), fm.lineSpacing()),
-                           Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
-        # 底栏：时间 · 置顶 · 删除
-        p.setFont(ui_font(10.5, num=True))
-        p.setPen(theme.text3())
-        p.drawText(QtCore.QRectF(r.x() + 14, r.bottom() - 34, 80, 30), Qt.AlignmentFlag.AlignVCenter,
-                   time.strftime("%H:%M", time.localtime(self.item.get("time", 0))))
-        pinned = self.item.get("pinned")
-        for rect, glyph, hot, base in ((self._pin_rect(), G.PIN if pinned else G.UNPIN, self._hot == "pin", 0.9 if pinned else 0.4),
-                                       (self._del_rect(), G.CLOSE, self._hot == "del", 0.4)):
-            if hot:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(theme.hover())
-                p.drawEllipse(rect)
-            p.setFont(icon_font(11))
-            p.setPen(theme.text(1.0 if hot else base))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, glyph)
-
-
 class ClipboardPage(Page):
-    key, glyph, title, height = "clip", G.CLIP, "剪贴板", 400
+    """用一条本地时间流承接文本和图片；暂存、笔记不混入历史搜索。"""
+    key, glyph, title, height = "clip", G.CLIP, "剪贴板", 368
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        clear = PillButton("清空", G.TRASH, height=28)
-        self.clear_btn = clear
-        clear.clicked.connect(self._clear_active)
-        self.sc = ScrollArea()
-        self.list = QtWidgets.QGridLayout(self.sc.inner)
-        self.list.setContentsMargins(36, 2, 40, 10)     # 与两侧边缘留出更大距离
-        self.list.setHorizontalSpacing(22)
-        self.list.setVerticalSpacing(20)
-        self.list.setColumnStretch(0, 1)
-        self.list.setColumnStretch(1, 1)
-        self.tabs = Segmented(["剪贴板", "文件暂存", "中转箱"])
-        self.tabs.setFixedWidth(270)
+        self._tab = 0
+        self._items = []
+        self.tabs = Segmented(["剪贴板", "文件暂存", "中转箱"], height=32)
+        self.tabs.setMinimumWidth(180)
         self.tabs.changed.connect(self._switch)
+        self.clear_btn = PillButton("清空", G.TRASH, height=28)
+        self.clear_btn.clicked.connect(self._clear_active)
+        self.search = LineEdit("搜索已复制的文字")
+        self.search.setClearButtonEnabled(True)
+        self.search.focus_wanted.connect(self.want_focus)
+        self.search.textChanged.connect(lambda *_: self.refresh(reset=True))
+        self.types = Segmented(["全部", "文字", "图片", "置顶"])
+        self.types.setMinimumWidth(180)
+        self.types.changed.connect(lambda *_: self.refresh(reset=True))
+        self.feed = Stream("剪贴板历史，单击或按回车复制")
+        self.feed.currentRowChanged.connect(self._selection)
+        self.feed.itemClicked.connect(self._copy)
+        self.feed.installEventFilter(self)
+        self.empty = Label("", 13, level=2, wrap=True, align=Qt.AlignmentFlag.AlignCenter)
+        self.pin = PillButton("置顶", G.PIN, height=28)
+        self.delete = PillButton("删除", G.TRASH, height=28)
+        self.convert = PillButton('二维码',G.IMAGE,height=28)
+        self.convert.clicked.connect(self._convert)
+        self.pin.clicked.connect(self._pin)
+        self.delete.clicked.connect(self._remove)
+        self.feedback = Label("", 11, level=2)
+        self._reset = QtCore.QTimer(self, singleShot=True, interval=1800, timeout=self._hint)
+        self._filters = hbox((self.search, 1), (self.types, 1))
+        clips = QtWidgets.QWidget()
+        clips.setLayout(vbox(self._filters, (self.feed, 1), (self.empty, 1),
+                             hbox((self.feedback, 1),self.convert,self.pin,self.delete)))
         self.stack = QtWidgets.QStackedWidget()
-        clip_page = QtWidgets.QWidget()
-        cp = QtWidgets.QVBoxLayout(clip_page)
-        cp.setContentsMargins(0, 0, 0, 0)
-        cp.addWidget(self.sc)
-        self.stack.addWidget(clip_page)
         self.file_panel = FileStashPanel(ctx)
         self.inbox_panel = InboxPanel(ctx)
-        self.stack.addWidget(self.file_panel)
-        self.stack.addWidget(self.inbox_panel)
-        clear_row = hbox(self.tabs, None, clear, margins=(0, 0, 12, 0))
-        self.setLayout(vbox(clear_row, (self.stack, 1), spacing=6))
+        self.inbox_panel.input.focus_wanted.connect(self.want_focus)
+        for panel in (clips, self.file_panel, self.inbox_panel):
+            self.stack.addWidget(panel)
+        self.setLayout(vbox(hbox((self.tabs, 1), self.clear_btn), (self.stack, 1), margins=(4, 2, 4, 4)))
         ctx.clipboard.changed.connect(self._changed)
-        ctx.stash.changed.connect(self._stash_changed)
-        self._dirty = True
-        self._tab = 0
-        self.height = 400 if ctx.clipboard.items() else 150      # 打开时直接用对的高度
-        self._just = None
-        self._update_clear()
+        ctx.stash.changed.connect(self._update_clear)
+
+    def adapt_width(self, width):
+        self._filters.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if width < 460
+                                   else QtWidgets.QBoxLayout.Direction.LeftToRight)
+
+    def visit_item(self,key):
+        self.tabs.set_index({'files':1,'notes':2}.get(key,0))
+        self._switch(self.tabs.index)
+
+    def _switch(self, index):
+        self._tab = index
+        self.stack.setCurrentIndex(index)
+        self.refresh()
 
     def _update_clear(self):
-        n = 0
         if self._tab == 0:
-            n = len(self.ctx.clipboard.items())
-        elif self._tab == 1:
-            n = len(self.ctx.stash.files)
+            # 搜索或筛选时不允许误把其它分类的记录一起清空。
+            allowed = not self.search.text().strip() and self.types.index == 0 and any(
+                not it.get("pinned") for it in self._items)
         else:
-            n = len(self.ctx.stash.notes)
-        self.clear_btn.setVisible(n > 0)
-
-    def _switch(self, i: int):
-        self._tab = int(i)
-        self.stack.setCurrentIndex(self._tab)
-        self._update_clear()
-        if self._tab == 0:
-            if self._dirty:
-                self.refresh()
-            else:
-                self.set_height(400 if self.ctx.clipboard.items() else 150)
-        else:
-            self.set_height(360)
-
-    def _stash_changed(self):
-        self._update_clear()
+            allowed = bool(self.ctx.stash.files if self._tab == 1 else self.ctx.stash.notes)
+        self.clear_btn.setEnabled(allowed)
 
     def _clear_active(self):
         if self._tab == 0:
-            self.ctx.clipboard.clear()
+            message = "清空所有未置顶的剪贴板历史？置顶记录会保留。"
+            clear = self.ctx.clipboard.clear
         elif self._tab == 1:
-            self.ctx.stash.clear_files()
+            message = "移除所有暂存文件的引用？不会删除磁盘上的原文件。"
+            clear = self.ctx.stash.clear_files
         else:
-            self.ctx.stash.clear_notes()
+            message = "清空中转箱的全部文字和待办？此操作无法撤销。"
+            clear = self.ctx.stash.clear_notes
+        if self.confirm("确认清空", message):
+            clear()
 
     def _changed(self):
-        self._dirty = True
-        if self.active:
+        if self.active and self._tab == 0:
             self.refresh()
 
-    def refresh(self):
-        self._dirty = False
-        while self.list.count():
-            it = self.list.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        q = ""
-        n = 0
-        for item in self.ctx.clipboard.items():
-            if q and (item.get("kind") != "text" or q not in (item.get("text") or "").lower()):
-                continue
-            row = ClipRow(item)
-            iid = item["id"]
-            row.clicked.connect(lambda iid=iid, row=row: self._copy(iid, row))
-            row.pin_toggled.connect(lambda iid=iid, it=item: self.ctx.clipboard.pin(iid, not it.get("pinned")))
-            row.delete_clicked.connect(lambda iid=iid: self.ctx.clipboard.remove(iid))
-            self.list.addWidget(row, n // 2, n % 2)
-            if self._just and self._just[0] == iid and time.monotonic() - self._just[1] < 0.9:
-                row.mark_copied()
-            n += 1
-        self.list.setRowStretch(max(1, (n + 1) // 2), 1)
-        self.sc.setVisible(n > 0)
-        self._update_clear()
-        if self._tab == 0:
-            self.set_height(400 if n > 0 else 150)        # 没有内容时回到默认高度
+    def _hint(self):
+        self.feedback.setText(f"{len(self._items)} 条  ·  单击复制" if self._items else "")
 
-    def _copy(self, iid, row):
-        """点击 = 复制到剪贴板（不粘贴）。"""
-        self._just = (iid, time.monotonic())
-        row.mark_copied()
-        self.ctx.clipboard.copy(iid)
+    def refresh(self, reset=False):
+        if self._tab != 0:
+            self._update_clear()
+            return
+        q = self.search.text().casefold().strip()
+        group = self.types.index
+        self._items = []
+        rows = []
+        for it in self.ctx.clipboard.items():
+            image, pinned = it.get("kind") == "image", bool(it.get("pinned"))
+            text = it.get("text") or ""
+            if q and q not in text.casefold() or not (True, not image, image, pinned)[group]:
+                continue
+            self._items.append(it)
+            stamp = time.strftime("%m/%d  %H:%M", time.localtime(it.get("time") or 0))
+            label = "图片" if image else f"文字  ·  {len(text)} 字"
+            rows.append((it["id"], G.IMAGE if image else G.CLIP, "图片" if image else text[:280],
+                         ("已置顶   /   " if pinned else "") + label, stamp, "info" if pinned else "", it.get("thumb")))
+        self.feed.populate(rows, reset=reset)
+        empty = '复制文字或图片后，记录会出现在这里'
+        if not cfg.get('access.clipboard') or cfg.get('public.pause'):empty='剪贴板记录未开启 · 请到模块中心授权'
+        elif cfg.get('clipboard.session'):empty='仅本次运行 · 复制文字后会出现在这里'
+        self.empty.setText("没有匹配记录，试试其他分类或关键词" if q or group else empty)
+        self.empty.setVisible(not rows)
+        self.feed.setVisible(bool(rows))
+        self._selection(self.feed.currentRow())
+        self._update_clear()
+
+    def _selected(self):
+        j = self.feed.currentRow()
+        return self._items[j] if 0 <= j < len(self._items) else None
+
+    def _selection(self, _):
+        self._reset.stop()
+        self._hint()
+        item = self._selected()
+        self.convert.setVisible(bool(item))
+        self.convert.set_text('识别并复制' if item and item.get('kind')=='image' else '复制二维码')
+        self.pin.setVisible(bool(item))
+        self.delete.setVisible(bool(item))
+        self.pin.set_text("取消置顶" if item and item.get("pinned") else "置顶")
+
+    def _convert(self):
+        from ...core.bg import run_bg
+        from ...services.local_ocr import recognize
+        from ...services.clipboard import CLIPS_DIR
+        from ...services.short_qr import render
+        item = self._selected()
+        if not item:
+            return
+        def feedback(message):
+            self.feedback.setText(message)
+            self._reset.start()
+            if self.island:
+                self.island.activity(dict(orbit='stash',glyph=G.IMAGE,title='剪贴板',body=message,target='clip'),3.)
+        if item['kind']=='image':
+            self.convert.setEnabled(False)
+            self.feedback.setText('正在本地识别…')
+            import ctypes
+            initial=ctypes.windll.user32.GetClipboardSequenceNumber()
+            def done(text):
+                self.convert.setEnabled(True)
+                if not self.ctx.clipboard.get(item['id']):
+                    feedback('原记录已移除，已取消复制')
+                elif text is None:
+                    feedback('识别失败，请检查系统 OCR 语言包')
+                elif not text:
+                    feedback('未发现文字')
+                elif ctypes.windll.user32.GetClipboardSequenceNumber()!=initial:
+                    feedback('剪贴板已变化，未覆盖')
+                else:
+                    QtWidgets.QApplication.clipboard().setText(text)
+                    feedback(f'已识别并复制 {len(text)} 字')
+            run_bg(recognize,item.get('image_path') or '',CLIPS_DIR,on_done=done,on_error=lambda _:done(None))
+        else:
+            try:
+                image=render(item.get('text') or '')
+            except ValueError as err:
+                feedback(str(err))
+                return
+            QtWidgets.QApplication.clipboard().setImage(image)
+            feedback('二维码已复制')
+
+    def _pin(self):
+        it = self._selected()
+        if it:
+            adding = not it.get('pinned')
+            self.ctx.clipboard.pin(it["id"], adding)
+            if self.island:
+                self.island.activity(dict(orbit='stash',glyph=G.PIN,target='clip',title='剪贴板',
+                                          body='已置顶' if adding else '已取消置顶'),2.)
+
+    def _remove(self):
+        it = self._selected()
+        if it and self.confirm("删除记录", "从本机剪贴板历史中移除这条记录？"):
+            self.ctx.clipboard.remove(it["id"])
+
+    def eventFilter(self, obj, event):
+        if obj is self.feed and event.type() == QtCore.QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            if self.feed.currentItem() and not event.isAutoRepeat():
+                self._copy(self.feed.currentItem())
+            return True
+        return super().eventFilter(obj, event)
+
+    def _copy(self, item):
+        j = self.feed.row(item)
+        if 0 <= j < len(self._items):
+            ok = self.ctx.clipboard.copy(self._items[j]["id"])
+            self.feedback.setText("已复制" if ok else "复制失败，记录不可用")
+            self._reset.start()
 
     def on_show(self):
         super().on_show()
-        if self._tab == 0 and self._dirty:
-            self.refresh()
+        self.refresh()
 
 
-class FileDropList(QtWidgets.QListWidget):
+class FileDropList(QtWidgets.QListWidget, Themed):
     """支持接收拖入文件，也能把条目拖出到别的应用。"""
     files_dropped = QtCore.Signal(list)
 
@@ -264,10 +234,18 @@ class FileDropList(QtWidgets.QListWidget):
         self.setDragDropMode(QtWidgets.QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(QtCore.Qt.DropAction.CopyAction)
         self.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        theme.changed.connect(self._style)
+        self._style()
+
+    def _style(self):
         self.setStyleSheet(
-            "QListWidget{background:rgba(128,128,128,0.10);border:none;border-radius:12px;padding:6px;}"
-            "QListWidget::item{padding:7px 8px;border-radius:8px;}"
-            "QListWidget::item:selected{background:rgba(90,140,255,0.40);}"
+            f"QListWidget{{background:{theme.qss_color(theme.card(0.72))};border:1px solid "
+            f"{theme.qss_color(theme.stroke())};border-radius:12px;padding:6px;"
+            f"color:{theme.qss_color(theme.text())}}}"
+            f"QListWidget::item{{padding:7px 8px;border-radius:8px;color:{theme.qss_color(theme.text())}}}"
+            f"QListWidget::item:selected{{background:{theme.qss_color(theme.active_pill())};"
+            f"color:{theme.qss_color(theme.pill_text())}}}"
+            f"QListWidget::item:hover:!selected{{background:{theme.qss_color(theme.hover())}}}"
         )
 
     def dragEnterEvent(self, e):
@@ -323,9 +301,15 @@ class FileStashPanel(QtWidgets.QWidget):
         self.list = FileDropList()
         self.list.files_dropped.connect(ctx.stash.add_files)
         self.list.itemDoubleClicked.connect(self._open)
+        from ...services.file_copy import FileCopy
+        self.copy_job = FileCopy(self)
+        self.copy_job.progress.connect(self._progress)
+        self.copy_job.completed.connect(self._copied)
+        self.copy_to = PillButton('复制到…',G.COPY,height=26)
+        self.copy_to.clicked.connect(self._choose_target)
         rm = PillButton("移除所选", G.CLOSE, height=26)
         rm.clicked.connect(self._remove)
-        self.setLayout(vbox(self.hint, (self.list, 1), hbox(None, rm), spacing=6))
+        self.setLayout(vbox(self.hint, (self.list, 1), hbox(None,self.copy_to,rm), spacing=6))
         ctx.stash.changed.connect(self.reload)
         self.reload()
 
@@ -341,6 +325,47 @@ class FileStashPanel(QtWidgets.QWidget):
             it = QtWidgets.QListWidgetItem("暂无暂存文件，拖入文件即可开始")
             it.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
             self.list.addItem(it)
+
+    def _choose_target(self):
+        item=self.list.currentItem()
+        source=item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not source:
+            self.hint.setText('请先选择要复制的文件。')
+            return
+        island=self.ctx.island
+        if island:
+            island.locks.add('dialog')
+        try:
+            folder=QtWidgets.QFileDialog.getExistingDirectory(self,'复制到此文件夹 · 同名文件不会覆盖')
+        finally:
+            if island:
+                island.locks.discard('dialog')
+        if folder and self.copy_job.start(source,folder):
+            self.copy_name=os.path.basename(source)
+            self.copy_to.setEnabled(False)
+            self.hint.setText('正在复制 · '+self.copy_name)
+            if island:
+                island.collapse()
+
+    def _progress(self,counts):
+        from ..widgets import fmt_bytes
+        done,total,rate=counts
+        status=f'{done/total:.0%} · {fmt_bytes(rate,True)}'
+        self.hint.setText('正在复制 · '+status)
+        if self.ctx.island and not self.ctx.island.expanded:
+            self.ctx.island.activity(dict(glyph=G.COPY,orbit='filecopy',title=status,body=self.copy_name,
+                                          target='clip',item='files',gauge=done/total),3.)
+
+    def _copied(self,path,ok,reason):
+        self.copy_to.setEnabled(True)
+        self.hint.setText(reason)
+        island=self.ctx.island
+        if island:
+            island.orbit.discard('filecopy')
+            island.activity(dict(glyph=G.COPY,orbit='stash',title='复制完成' if ok else '未能复制',
+                                 tone='success' if ok else 'error',target='clip',item='files',
+                                 body=os.path.basename(path)+' · '+reason,payload=path,
+                                 actions=(('打开目录','folder'),) if ok else ()),4.)
 
     def _remove(self):
         it = self.list.currentItem()
@@ -400,7 +425,7 @@ class InboxPanel(QtWidgets.QWidget):
         if txt:
             QtGui.QGuiApplication.clipboard().setText(txt)
             if self.ctx.island:
-                self.ctx.island.activity({"glyph": G.COPY, "title": "已复制中转内容"}, 2.2)
+                self.ctx.island.activity({"glyph": G.COPY, "title": "已复制中转内容", "orbit":"stash", "target":"clip", "item":"notes"}, 2.2)
 
     def _remove(self):
         it = self.list.currentItem()
@@ -746,9 +771,21 @@ class WordbookView(QtWidgets.QWidget):
         self.list = QtWidgets.QVBoxLayout(self.sc.inner)
         self.list.setContentsMargins(0, 0, 4, 0)
         self.list.setSpacing(6)
-        self.setLayout(vbox(hbox((self.search, 1), spacing=6),
-                            hbox(self.sync_btn, self.export_btn, self.auto_btn, None, self.count, spacing=6),
-                            (self.sc, 1), spacing=8))
+        self._toolbar = QtWidgets.QWidget()
+        self._action_row = QtWidgets.QHBoxLayout(self._toolbar)
+        self._action_row.setContentsMargins(0, 0, 0, 0)
+        self._action_row.setSpacing(6)
+        self._meta_row = QtWidgets.QHBoxLayout()
+        self._meta_row.setContentsMargins(0, 0, 0, 0)
+        self._meta_row.setSpacing(6)
+        self._meta_host = QtWidgets.QWidget()
+        self._meta_host.setLayout(self._meta_row)
+        self._meta_host.hide()
+        self._compact = False
+        self._place_toolbar(False)
+        self._root = vbox(hbox((self.search, 1), spacing=6), self._toolbar, self._meta_host,
+                          (self.sc, 1), spacing=8)
+        self.setLayout(self._root)
         ctx.learn.changed.connect(self._changed)
         self._dirty = True
         self._auto_label()
@@ -788,11 +825,55 @@ class WordbookView(QtWidgets.QWidget):
             row.delete_clicked.connect(lambda cid=c.id: self.ctx.learn.delete([cid]))
             self.list.addWidget(row)
         if not cards:
-            self.list.addWidget(Label("空", 12.5, level=3,
-                                      align=Qt.AlignmentFlag.AlignCenter))
+            empty = QtWidgets.QWidget()
+            empty_layout = QtWidgets.QVBoxLayout(empty)
+            empty_layout.setContentsMargins(12, 28, 12, 24)
+            empty_layout.setSpacing(6)
+            empty_layout.addStretch(1)
+            empty_layout.addWidget(Label("没有匹配的词" if self.search.text().strip() else "单词本还没有内容", 14, W.DemiBold,
+                                         align=Qt.AlignmentFlag.AlignCenter))
+            empty_layout.addWidget(Label("按回车查找这个词" if self.search.text().strip() else "实时字幕点词或搜索新词，即可添加。", 11.5,
+                                         level=3, align=Qt.AlignmentFlag.AlignCenter, wrap=True))
+            empty_layout.addStretch(1)
+            empty.setMinimumHeight(140)
+            self.list.addWidget(empty)
         self.list.addStretch(1)
         n_new = sum(1 for c in self.ctx.learn.cards() if c.exported < 2)
         self.count.setText(f"{len(cards)} 个词 · 待同步 {n_new}")
+
+    def _place_toolbar(self, compact: bool):
+        for layout in (self._action_row, self._meta_row):
+            for widget in (self.sync_btn, self.export_btn, self.auto_btn, self.count):
+                layout.removeWidget(widget)
+        while self._action_row.count():
+            item = self._action_row.takeAt(0)
+            if item.spacerItem():
+                del item
+        while self._meta_row.count():
+            item = self._meta_row.takeAt(0)
+            if item.spacerItem():
+                del item
+        self._action_row.addWidget(self.sync_btn)
+        self._action_row.addWidget(self.export_btn)
+        if compact:
+            self._action_row.addStretch(1)
+            self._meta_row.addWidget(self.auto_btn)
+            self._meta_row.addStretch(1)
+            self._meta_row.addWidget(self.count)
+            self._meta_host.show()
+        else:
+            self._action_row.addWidget(self.auto_btn)
+            self._action_row.addStretch(1)
+            self._action_row.addWidget(self.count)
+            self._meta_host.hide()
+        self._compact = compact
+        self._toolbar.updateGeometry()
+        self.updateGeometry()
+
+    def adapt_width(self, width: int):
+        compact = int(width) < 390
+        if compact != self._compact:
+            self._place_toolbar(compact)
 
     def _sync(self):
         ids = self.ctx.learn.unsynced_ids()
@@ -824,12 +905,13 @@ class WordbookView(QtWidgets.QWidget):
 
 
 class TranslatePage(Page):
+    progress = QtCore.Signal(int, int)
     key, glyph, title, height = "trans", G.TRANSLATE, "翻译", 330
 
     def __init__(self, ctx):
         super().__init__(ctx)
         self.req = -1
-        self.input = TextEdit("日语")
+        self.input = TextEdit("输入要翻译的文字 · 在模块中心选择服务")
         self.input.setFixedHeight(86)
         self.input.focus_wanted.connect(self.want_focus)
         self.input.submit.connect(self.go)
@@ -838,9 +920,11 @@ class TranslatePage(Page):
         clipb = PillButton("翻译剪贴板", G.CLIP, height=30)
         clipb.clicked.connect(lambda: ctx.actions.translate_clipboard(show_page=True))
         self.copy = IconButton(G.COPY, 30, 13, "复制译文")
+        self.copy.setEnabled(False)
         self.copy.clicked.connect(self._copy)
         self.out_card = Card(radius=16)
         self.out = QtWidgets.QLabel()
+        self.out.setTextFormat(Qt.TextFormat.PlainText)
         self.out.setWordWrap(True)
         self.out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.out.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
@@ -848,13 +932,20 @@ class TranslatePage(Page):
         sc = ScrollArea()
         lay = QtWidgets.QVBoxLayout(sc.inner)
         lay.setContentsMargins(0, 0, 0, 0)
+        self.out_empty = QtWidgets.QLabel("译文会显示在这里\n输入文字后点击「翻译」")
+        self.out_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.out_empty.setMinimumHeight(80)
+        self.out.hide()
+        lay.addWidget(self.out_empty)
         lay.addWidget(self.out)
         lay.addStretch(1)
         self.state = Label("", 11, level=3)
         self.out_card.setLayout(vbox(hbox(self.state, None, self.copy),
                                      (sc, 1), spacing=2, margins=(14, 6, 8, 10)))
         text_w = QtWidgets.QWidget()
-        text_w.setLayout(vbox(self.input, hbox(go, clipb, None, spacing=6), (self.out_card, 1), spacing=8))
+        service=PillButton('服务与语言',G.GEAR,height=30)
+        service.clicked.connect(lambda:self.island.follow('modules',2))
+        text_w.setLayout(vbox(self.input, hbox(go, clipb, None, service, spacing=6), (self.out_card, 1), spacing=8))
 
         # 实时字幕（移植自译声：系统声音 → 日语识别 → 翻译）
         self.live_btn = PillButton("开始聆听", G.LIVE, height=30, primary=True)
@@ -938,10 +1029,24 @@ class TranslatePage(Page):
 
     def _clear_all(self):
         self.ctx.translate.cancel() if hasattr(self.ctx.translate, "cancel") else None
+        self.progress.emit(self.req, -1)
+        if self.island:
+            self.island.orbit.discard('stream')
         self.req = -1
         self.input.clear()
-        self.out.setText("")
+        self._display_output("")
         self.state.setText("")
+
+    def visit_item(self, key):
+        if key == 'book':
+            self.mode.set_index(2)
+            self.modes.setCurrentIndex(2)
+            return
+        if key == 'live':
+            self.show_live()
+            return
+        self.mode.set_index(0)
+        self.modes.setCurrentIndex(0)
 
     def show_live(self):
         self.mode.set_index(1)
@@ -949,12 +1054,12 @@ class TranslatePage(Page):
 
     def _dl_state(self, on: bool):
         self.live_btn.set_text("取消下载" if on else "开始聆听")
-        self.live_btn.primary = not on
+        self.live_btn.set_primary(not on)
         self.live_btn.update()
 
     def _live_state(self, on: bool):
         self.live_btn.set_text("停止聆听" if on else "开始聆听")
-        self.live_btn.primary = not on
+        self.live_btn.set_primary(not on)
         self.live_btn.update()
         if on:
             self.live_status.setText("正在聆听系统声音…")
@@ -964,35 +1069,67 @@ class TranslatePage(Page):
 
     def _style(self):
         self.out.setStyleSheet(f"color:{theme.qss_color(theme.text())};background:transparent")
+        self.out_empty.setStyleSheet(f"color:{theme.qss_color(theme.text3())};background:transparent")
 
     def go(self):
         txt = self.input.toPlainText().strip()
         if txt:
             self.ctx.actions.translate_text(txt, show_page=True)
+        else:
+            self.state.setText("请先输入要翻译的文字")
+            self.want_focus()
+            self.input.setFocus()
+
+    def _display_output(self, text: str, copyable: bool = False):
+        text = str(text or "")
+        self.out.setText(text)
+        self.out.setVisible(bool(text))
+        self.out_empty.setVisible(not bool(text))
+        self.copy.setEnabled(bool(text) and copyable)
+
+    def adapt_width(self, width: int):
+        width = max(190, int(width))
+        self.mode.setFixedWidth(min(240, width))
+        self.book.adapt_width(width)
+        self.book.layout().invalidate()
+        self.book.layout().activate()
+        self.modes.layout().invalidate()
+        self.modes.layout().activate()
+        self.layout().invalidate()
+        self.layout().activate()
+        self.updateGeometry()
 
     def start(self, text: str, req: int):
         if self.input.toPlainText().strip() != text.strip():
             self.input.setPlainText(text)
         self.req = req
+        self.progress.emit(req, 0)
         self._buf = ""
-        self.out.setText("")
+        self._display_output("")
+        self.out_empty.hide()
         self.state.setText("翻译中…")
 
     def _delta(self, rid, piece):
         if rid == self.req:
             self._buf += piece
-            self.out.setText(self._buf)
+            self.progress.emit(rid, len(self._buf))
+            self._display_output(self._buf, copyable=True)
 
     def _done(self, rid, text):
         if rid == self.req:
-            self.out.setText(text)
-            self.state.setText("")
+            self.progress.emit(rid, -1)
+            self._display_output(text, copyable=bool(text))
+            self.state.setText("" if text else "没有收到译文，请重试")
 
     def _fail(self, rid, err):
         if rid == self.req:
-            self.state.setText("")
-            self.out.setText(f"翻译失败：{err}")
+            self.progress.emit(rid, -1)
+            self.state.setText("翻译未完成 · 可检查网络或 API 配置后重试")
+            self._display_output(f"翻译失败：{err}")
 
     def _copy(self):
-        QtGui.QGuiApplication.clipboard().setText(self.out.text())
+        text = self.out.text()
+        if not self.copy.isEnabled() or not text:
+            return
+        QtGui.QGuiApplication.clipboard().setText(text)
         self.state.setText("已复制")

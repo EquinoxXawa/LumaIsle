@@ -22,6 +22,7 @@ from lumaisle.core.config import cfg, expand
 class AudioService(QtCore.QObject):
     """默认播放设备的主音量。所有 COM 调用只在主线程。"""
 
+    output_changed = QtCore.Signal(str,str)
     volume_changed = QtCore.Signal(float, bool)   # (0..1, muted)
 
     POLL_MS = 250
@@ -33,11 +34,17 @@ class AudioService(QtCore.QObject):
         self._dev_id = None
         self._vol = None      # IAudioEndpointVolume
         self._meter = None    # IAudioMeterInformation
+        self._last_output = None
+        self._output_name = ''
         self._last = None     # (volume, muted)
         self._last_dev_check = 0.0
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(self.POLL_MS)
         self._timer.timeout.connect(self._poll)
+        self._pending_volume = None
+        self._write = QtCore.QTimer(self, singleShot=True, interval=16, timeout=self._flush_volume)
+        self._write.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        self._readback = QtCore.QTimer(self, singleShot=True, interval=0, timeout=self._poll)
 
     # ---------------- 设备 ----------------
     def _acquire(self) -> bool:
@@ -114,10 +121,41 @@ class AudioService(QtCore.QObject):
 
     def stop(self):
         self._timer.stop()
+        self._write.stop()
+        self._readback.stop()
+        self._pending_volume = None
+
+    def set_interactive(self, expanded):
+        self._timer.setInterval(80 if expanded and self._vol is not None else self.POLL_MS)
+
+    def queue_volume(self, value):
+        # 串行合并鼠标移动；COM 对象始终留在创建它的线程。
+        self._pending_volume = (self._dev_id, max(0., min(1., float(value))))
+        if not self._write.isActive():
+            self._write.start()
+
+    def _flush_volume(self):
+        pending, self._pending_volume = self._pending_volume, None
+        if pending is None or pending[0] != self._dev_id:
+            return
+        v = pending[1]
+        self.set_volume(v)
+        if v > .001 and (self._last is None or self._last[1]) and self.muted():
+            self.set_muted(False)
+        # 拖动流中下一次鼠标移动可能早于零延时回调，必须保证本批次也能同步读数。
+        self._readback.stop()
+        self._poll()
 
     def _poll(self):
         try:
+            if self._pending_volume is not None:
+                return
             self._check_device()
+            if self._dev_id and self._last_output != self._dev_id:
+                name = next((d['name'] for d in self.output_devices() if d['id']==self._dev_id), '默认播放设备')
+                if self._last_output:
+                    self.output_changed.emit(self._output_name,name)
+                self._last_output,self._output_name = self._dev_id,name
             cur = (round(self.volume(), 4), self.muted())
             if cur != self._last:
                 self._last = cur
@@ -126,7 +164,8 @@ class AudioService(QtCore.QObject):
             traceback.print_exc()
 
     def _notify_soon(self):
-        QtCore.QTimer.singleShot(0, self._poll)
+        if not self._readback.isActive():
+            self._readback.start()
 
     # ---------------- API ----------------
     def available(self) -> bool:
@@ -148,6 +187,9 @@ class AudioService(QtCore.QObject):
         self._notify_soon()
 
     def toggle_mute(self):
+        if self._write.isActive():
+            self._write.stop()
+            self._flush_volume()
         self.set_muted(not self.muted())
 
     # ---------------- 输出设备切换 ----------------
@@ -453,7 +495,7 @@ class BrightnessService(QtCore.QObject):
         else:
             self._pending[monitor_id] = value
         for m in self.monitors:
-            if (monitor_id is None or m["id"] == monitor_id) and m["brightness"] != value:
+            if m["brightness"] is not None and (monitor_id is None or m["id"] == monitor_id) and m["brightness"] != value:
                 m["brightness"] = value
                 dirty = True
         if dirty:

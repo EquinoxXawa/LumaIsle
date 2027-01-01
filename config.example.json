@@ -1,4 +1,133 @@
 {
+  "hub": {
+    "layout": "companion",
+    "columns": 2,
+    "order": [],
+    "hidden": [],
+    "large": [],
+    "nav": [],
+    "favorites": [],
+    "labels": true,
+    "scene": "",
+    "automatic": false,
+    "rules": [],
+    "persona": "natural",
+    "environment": true,
+    "player": "flow",
+    "overview": false,
+    "days": 0,
+    "capture_prompt": false,
+    "image_prompt": false,
+    "clip_search": false,
+    "local_lrc": {},
+    "player_offsets": {},
+    "pinned_player": "",
+    "translation_px": 0,
+    "swap": false,
+    "font": "",
+    "custom_theme": {}
+  },
+  "downloads": {
+    "auto": false,
+    "folders": []
+  },
+  "signals": {
+    "enabled": true,
+    "hold": true,
+    "merge": true,
+    "summary": true,
+    "fullscreen_quiet": false,
+    "hide": false,
+    "mask_screen": true,
+    "thumbnail": false,
+    "motion": 1,
+    "agents": true,
+    "mail": true,
+    "message": true,
+    "download": true,
+    "network": true,
+    "device": true,
+    "controls": true,
+    "timer": true,
+    "tools": true,
+    "update": true,
+    "error": true,
+    "weather": true,
+    "stock": true,
+    "power": true,
+    "storage": true,
+    "display": true,
+    "resource": true,
+    "keyboard": false,
+    "track": false,
+    "reminder": true
+  },
+  "reading": {
+    "mode": "smart",
+    "fixed_ms": 5000,
+    "progress": true
+  },
+  "orbit": {
+    "mode": "auto",
+    "motion": true,
+    "hover": true,
+    "glow": true,
+    "rail": true,
+    "depth": true,
+    "pet": true,
+    "agents": true,
+    "download": true,
+    "translate": true,
+    "privacy": true,
+    "mail": true,
+    "device": true,
+    "message": true,
+    "timer": true
+  },
+  "cues": {
+    "enabled": true,
+    "mail": true,
+    "done": true,
+    "need": true,
+    "download": true,
+    "device": true,
+    "message": true,
+    "translate": true,
+    "bank": "mist",
+    "level": "normal",
+    "tone_mail": "auto",
+    "tone_done": "auto",
+    "tone_need": "auto",
+    "tone_download": "auto",
+    "tone_device": "auto",
+    "tone_privacy": "auto",
+    "tone_proxy": "auto",
+    "tone_message": "auto",
+    "tone_translate": "auto"
+  },
+  "effects": {
+    "enabled": true,
+    "level": 2,
+    "cover_style": "mist",
+    "lyric_scene": true,
+    "glass": true,
+    "refraction": true,
+    "breath": true,
+    "touch": true,
+    "pet": true,
+    "clock": true,
+    "daylight": true,
+    "weather": true,
+    "spectrum": true,
+    "music": true,
+    "art": true,
+    "rail": true,
+    "instruments": true,
+    "alerts": true,
+    "transition": true,
+    "horizon": true,
+    "stories": true
+  },
   "island": {
     "edge": "top",
     "pos": 0.5,
@@ -17,6 +146,20 @@
     "expand_mode": "hover",
     "pinned": false,
     "compact_view": "clock",
+    "idle_modules": [
+      "pet",
+      "clock",
+      "date",
+      "weather",
+      "jobs"
+    ],
+    "music_modules": [
+      "cover",
+      "lyrics",
+      "bars",
+      "play",
+      "jobs"
+    ],
     "shape": "notch",
     "edge_strip": false,
     "auto_cycle_s": 30,
@@ -24,11 +167,13 @@
     "draggable": true
   },
   "hotkeys": {
+    "find": "Ctrl+Alt+Space",
     "toggle": "Ctrl+Alt+I",
     "translate": "Ctrl+Alt+J",
     "clipboard": "Ctrl+Alt+V"
   },
   "privacy": {
+    "style": "halo",
     "sound": true,
     "popup": true,
     "indicator": true,
@@ -42,15 +187,12 @@
     "lyric_offset_ms": 0,
     "lyric_translation": true,
     "lyric_karaoke": true,
-    "netease_log": true,
-    "priority": [
-      "cloudmusic",
-      "bilibili",
-      "chrome",
-      "zen",
-      "msedge",
-      "firefox"
-    ]
+    "netease_log": false,
+    "priority": [],
+    "ignored": [],
+    "kinds": {},
+    "library": "",
+    "online": false
   },
   "notify": {
     "toast_apps": {
@@ -117,25 +259,22 @@
       "qq": "",
       "wechat": "",
       "mail": ""
-    }
+    },
+    "policies": {},
+    "no_history": [],
+    "muted": [],
+    "fullscreen_muted": [],
+    "durations": {}
   },
   "stocks": {
-    "watchlist": [
-      "sh000001",
-      "sz399001",
-      "sz399006",
-      "hk00700",
-      "usAAPL",
-      "usNVDA",
-      "usQQQ"
-    ],
+    "watchlist": [],
     "interval": 5,
     "pct_alert": 3.0,
     "alerts": {}
   },
   "weather": {
     "api_key": "",
-    "city": "上海",
+    "city": "",
     "lat": null,
     "lon": null,
     "units": "metric",
@@ -155,7 +294,11 @@
     "api_key": "",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-flash",
-    "import_from": ""
+    "import_from": "",
+    "profile": {
+      "provider": "legacy",
+      "target": "zh-Hans"
+    }
   },
   "apps": {
     "restore_hotkey": {
@@ -164,8 +307,19 @@
     }
   },
   "mail": {
-    "interval_s": 120,
-    "imap": []
+    "interval_s": 5,
+    "imap": [],
+    "notice_enabled": true,
+    "notice_duration_ms": 3000,
+    "import_thunderbird": false,
+    "allow_direct_fallback": false
+  },
+  "agents": {
+    "enabled": true,
+    "interval_s": 4,
+    "notice": true,
+    "preview": false,
+    "notice_duration_ms": 3000
   },
   "live": {
     "models_dir": "models",
@@ -207,12 +361,30 @@
     "source": ""
   },
   "clipboard": {
-    "max": 10
+    "max": 10,
+    "session": true
   },
-  "launcher": [
-    {
-      "name": "文件资源管理器",
-      "path": "C:/Windows/explorer.exe"
-    }
-  ]
+  "launcher": [],
+  "public": {
+    "performance": "balanced",
+    "language": "zh",
+    "pause": false,
+    "sdk": false,
+    "sensitive": true,
+    "remote": false,
+    "intro": true,
+    "solid": false,
+    "clock12": false,
+    "hide_brightness": false
+  },
+  "access": {
+    "clipboard": false,
+    "notify": false,
+    "agents": false,
+    "downloads": false,
+    "mailcheck": false,
+    "stocks": false,
+    "clash": false,
+    "devices": false
+  }
 }

@@ -29,7 +29,8 @@ class _LiveConfig:
 
 
 def _api_key() -> str:
-    key = str(cfg.get("translate.api_key") or "").strip()
+    from ..core.secret import configured_key
+    key = configured_key(cfg,"translate")
     if key:
         return key
     src = expand(cfg.get("translate.import_from") or "")

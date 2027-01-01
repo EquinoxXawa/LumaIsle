@@ -59,6 +59,9 @@ class _Tee:
                 pass
 
 
+from lumaisle.core import start_guard
+if os.environ.get('QT_QPA_PLATFORM')!='offscreen' and not start_guard.acquire():
+    sys.exit(0)
 os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
 try:
     with open(os.path.join(ROOT, "data", "lumaisle.log"), "a", encoding="utf-8") as _boot:
@@ -75,7 +78,9 @@ try:
     try:
         # 如果有已安装的 hotfix，先挂载覆盖加载器，再导入 app。
         from lumaisle.core.hotfix_loader import install as _install_hotfix_loader
-        _install_hotfix_loader()
+        from lumaisle.core.hotfix_loader import HOTFIX_DIR, active_version
+        if start_guard.allow_patch(HOTFIX_DIR,active_version()):
+            _install_hotfix_loader()
     except Exception:
         traceback.print_exc()
     from lumaisle.app import main

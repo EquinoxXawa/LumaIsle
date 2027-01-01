@@ -29,9 +29,7 @@ def compatible_version(version: str) -> bool:
         return False
     # 1.5.2-hotfix.1 / .2 的覆盖层仍引用已移除的 usage 页面，源码已包含其修复，禁止再加载。
     # 1.6.0 起的正式版本允许任意从 1 开始的修复序号（旧版本残留的 1.5.2-hotfix.1/.2 仍被拒绝）。
-    if APP_VERSION == "1.5.2-hotfix" and int(m.group(1)) <= 2:
-        return False
-    return True
+    return int(m.group(1)) > (2 if APP_VERSION in ('1.5.2-hotfix','1.6.0') else 0)
 
 
 def read_state() -> dict[str, Any] | None:
@@ -93,6 +91,12 @@ def load_manifest() -> tuple[Path, dict[str, str], str] | None:
         return None
     if not base.is_dir():
         return None
+    from .update_policy import PUBLIC_KEY, verify
+    if PUBLIC_KEY:
+        try:
+            verify('hotfix',dict(version=version,files=state['files']),state.get('signature'))
+        except (ValueError,TypeError,ImportError):
+            return None
     files: dict[str, str] = {}
     for rel, expected in state.get("files", {}).items():
         if not isinstance(rel, str) or not isinstance(expected, str):
@@ -114,8 +118,13 @@ def load_manifest() -> tuple[Path, dict[str, str], str] | None:
     return base, files, version
 
 
+# 与磁盘上的待重启版本分开记录，不能把刚下载的补丁当作已加载。
+running_version = ""
+
+
 def install() -> str:
     """把有效热修复模块加入 sys.meta_path 最前；返回生效版本或空字符串。"""
+    global running_version
     manifest = load_manifest()
     if not manifest:
         return ""
@@ -127,6 +136,7 @@ def install() -> str:
     # 避免重复安装
     for finder in sys.meta_path:
         if isinstance(finder, _HotfixFinder):
-            return version
+            return running_version
     sys.meta_path.insert(0, _HotfixFinder(modules))
+    running_version = version
     return version

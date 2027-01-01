@@ -24,7 +24,7 @@ from PySide6 import QtCore, QtNetwork
 
 from ..core import bg
 from ..core import hotfix_loader
-from ..core.config import DATA_DIR, cfg
+from ..core.config import DATA_DIR, ROOT, cfg
 from ..core.version import APP_VERSION, GITHUB_OWNER, GITHUB_REPO
 
 HOTFIX_DIR = DATA_DIR / "hotfix"
@@ -37,13 +37,13 @@ HOTFIX_LIST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/re
 
 
 def compatible_version(version: str) -> bool:
-    """只允许覆盖当前应用版本的热修复（1.5.2-hotfix.N）。"""
+    """只接收当前基线的正整数补丁号，保留历史版本的兼容限制。"""
     text = str(version or "").strip().lstrip("vV")
     m = re.fullmatch(re.escape(APP_VERSION) + r"\.(\d+)", text)
     if not m:
         return False
     # 1.5.2-hotfix.1 / .2 含已删除的 usage 页面引用，源码已合并其修复，禁止拉取
-    return int(m.group(1)) > 2
+    return int(m.group(1)) > (2 if APP_VERSION in ("1.5.2-hotfix", "1.6.0") else 0)
 
 
 def _atomic_write(path: Path, data: str) -> None:
@@ -96,6 +96,9 @@ def stage_hotfix(zip_path: Path, expected_digest: str = "", expected_version: st
         files = manifest.get("files")
         if not isinstance(files, dict) or not files:
             raise ValueError("hotfix.json 缺少 files")
+        from ..core.update_policy import PUBLIC_KEY, verify
+        if PUBLIC_KEY:
+            verify('hotfix',dict(version=version,files=files),manifest.get('signature'))
         safe_ver = re.sub(r"[^0-9A-Za-z._\-]", "_", version)
         target = VERSIONS_DIR / safe_ver
         if target.exists():
@@ -119,14 +122,16 @@ def stage_hotfix(zip_path: Path, expected_digest: str = "", expected_version: st
                 verified[rel] = digest.lower()
             # 加载器自身和核心启动文件允许被补丁覆盖，但必须是已校验通过的 py 文件。
             state = {"version": version, "dir": f"versions/{safe_ver}", "files": verified}
+            if PUBLIC_KEY:
+                state['signature'] = manifest['signature']
             _atomic_write(STATE_PATH, json.dumps(state, ensure_ascii=False, indent=2))
         except Exception:
             shutil.rmtree(target, ignore_errors=True)
             raise
-    # 清理旧版本，只保留当前生效版本
+    # 延后重启时，旧进程可能还需按需导入已挂载版本的模块。
     try:
         for item in VERSIONS_DIR.iterdir():
-            if item.is_dir() and item.name != safe_ver:
+            if item.is_dir() and item.name not in (safe_ver, hotfix_loader.running_version):
                 shutil.rmtree(item, ignore_errors=True)
     except Exception:
         pass
@@ -140,23 +145,33 @@ class HotfixService(QtCore.QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.source_checkout = (ROOT / ".git").exists()
+        self.running_version = hotfix_loader.running_version
+        self.pending_version = ""
+        self._applying = False
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self.check_now)
+        self._wake_timer = QtCore.QTimer(self, singleShot=True, timeout=self.check_now)
         self._nam: QtNetwork.QNetworkAccessManager | None = None
         self._netinfo = None
         self._reply = None
         self._etag = ""
         self._busy = False
         self._last_check = 0.0
-        self._last_apply_fail_tag = ""
         self._download_file = None
         self._download_path: Path | None = None
         self._download_tag = ""
         self._download_digest = ""
 
+    @staticmethod
+    def _interval():
+        try:
+            return min(3600, max(30, int(cfg.get("update.hotfix_interval_s", DEFAULT_INTERVAL_S))))
+        except (TypeError, ValueError, OverflowError):
+            return DEFAULT_INTERVAL_S
+
     def start(self):
-        if not cfg.get("update.hotfix_auto", True):
-            return
+        # 热修复独立于完整版检查，旧配置中的关闭/忽略选项不再生效。
         if self._timer.isActive():
             return
         try:
@@ -165,39 +180,35 @@ class HotfixService(QtCore.QObject):
             PENDING_DIR.mkdir(parents=True, exist_ok=True)
         except Exception:
             pass
-        interval = max(30, int(cfg.get("update.hotfix_interval_s", DEFAULT_INTERVAL_S) or DEFAULT_INTERVAL_S))
+        interval = self._interval()
         self._timer.setInterval(interval * 1000)
         self._timer.start()
         # 启动后稍等后台稳定再首检；不阻塞启动。
-        QtCore.QTimer.singleShot(4500, self.check_now)
+        self._wake_timer.start(4500)
         # 网络恢复/重新联网时立刻触发（节流到最少 15 秒一次）。
         try:
             from PySide6 import QtNetwork as _QN
-            if _QN.QNetworkInformation.load(_QN.QNetworkInformation.Feature.Reachability):
+            if _QN.QNetworkInformation.loadBackendByFeatures(_QN.QNetworkInformation.Feature.Reachability):
                 self._netinfo = _QN.QNetworkInformation.instance()
                 self._netinfo.reachabilityChanged.connect(self._on_reachability)
         except Exception:
             self._netinfo = None
 
     def stop(self):
-        try:
-            self._timer.stop()
-        except Exception:
-            pass
-        if self._reply is not None:
-            try:
-                self._reply.abort()
-                self._reply.deleteLater()
-            except Exception:
-                pass
-            self._reply = None
-        if self._download_file is not None:
-            try:
-                self._download_file.close()
-            except Exception:
-                pass
-            self._download_file = None
-        self._busy = False
+        self._timer.stop()
+        self._wake_timer.stop()
+        if self._netinfo is not None:
+            self._netinfo.reachabilityChanged.disconnect(self._on_reachability)
+            self._netinfo = None
+        # abort() 可能同步发出 finished；先断开并清掉引用，不能取消下一次检查。
+        reply, self._reply = self._reply, None
+        if reply is not None:
+            reply.abort()
+            reply.deleteLater()
+        self._close_download()
+        self._busy = self._applying
+        self._etag = ""
+        self._last_check = 0.0
 
     def _on_reachability(self, reachability):
         name = str(reachability)
@@ -205,13 +216,13 @@ class HotfixService(QtCore.QObject):
             return
         if time.monotonic() - self._last_check < 15:
             return
-        QtCore.QTimer.singleShot(1500, self.check_now)
+        self._wake_timer.start(1500)
 
     def check_now(self):
-        if not cfg.get("update.hotfix_auto", True) or self._busy:
+        if self._busy:
             return
         now = time.monotonic()
-        interval = max(30, int(cfg.get("update.hotfix_interval_s", DEFAULT_INTERVAL_S) or DEFAULT_INTERVAL_S))
+        interval = self._interval()
         if self._last_check and now - self._last_check < max(15, interval * 0.8):
             return
         self._last_check = now
@@ -223,6 +234,7 @@ class HotfixService(QtCore.QObject):
         req.setRawHeader(b"Accept", b"application/vnd.github+json")
         if self._etag:
             req.setRawHeader(b"If-None-Match", self._etag.encode("utf-8", "ignore"))
+        req.setTransferTimeout(15000)
         reply = self._nam.get(req)
         self._reply = reply
         reply.finished.connect(self._on_release_reply)
@@ -241,11 +253,16 @@ class HotfixService(QtCore.QObject):
             if reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError or status != 200:
                 self.failed.emit(f"check:{status}:{reply.errorString()}")
                 return
-            self._etag = bytes(reply.rawHeader("ETag")).decode("utf-8", "ignore")
+            etag = bytes(reply.rawHeader("ETag")).decode("utf-8", "ignore")
             payload = json.loads(bytes(reply.readAll()).decode("utf-8"))
             releases = payload if isinstance(payload, list) else [payload]
             asset = None
             tag = ""
+            versions = (self.running_version, self.pending_version, hotfix_loader.active_version())
+            floor = max((int(v.rsplit(".", 1)[1]) for v in versions if v), default=0)
+            # 当前开发基线已包含 1.6.0.4 的全部模块，不能用发布过的旧文件覆盖源码。
+            if self.source_checkout and APP_VERSION == "1.6.0":
+                floor = max(floor, 4)
             for release in releases:
                 if not isinstance(release, dict) or release.get("draft"):
                     continue
@@ -254,9 +271,8 @@ class HotfixService(QtCore.QObject):
                     continue
                 if not compatible_version(cur_tag):
                     continue
-                if cur_tag == hotfix_loader.active_version() or cur_tag == str(cfg.get("update.hotfix_skipped", "")):
-                    continue
-                if cur_tag == self._last_apply_fail_tag:
+                number = int(cur_tag.rsplit(".", 1)[1])
+                if number <= floor or cur_tag == "1.6.0.3":
                     continue
                 for item in release.get("assets") or []:
                     name = str(item.get("name") or "")
@@ -264,12 +280,14 @@ class HotfixService(QtCore.QObject):
                     if lname.endswith(".hotfix.zip") or lname.endswith("-hotfix.zip"):
                         asset = item
                         tag = cur_tag
+                        floor = number
                         break
-                if asset:
-                    break
             if not asset:
+                self._etag = etag
                 self.checked.emit("up_to_date")
                 return
+            # 仅缓存无需下载的响应。网络或校验失败后下一轮仍应重试同一版本。
+            self._etag = ""
             digest = str(asset.get("digest") or "")
             if not digest.lower().startswith("sha256:") or not asset.get("browser_download_url"):
                 self.failed.emit("hotfix digest/url missing")
@@ -288,6 +306,7 @@ class HotfixService(QtCore.QObject):
                 QtNetwork.QNetworkRequest.Attribute.RedirectPolicyAttribute,
                 QtNetwork.QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
             )
+            req.setTransferTimeout(30000)
             dl = self._nam.get(req)
             self._reply = dl
             dl.readyRead.connect(self._on_download_ready)
@@ -323,6 +342,8 @@ class HotfixService(QtCore.QObject):
 
     def _on_download_reply(self):
         reply = self._reply
+        if reply is None:
+            return
         self._reply = None
         try:
             if reply is not None:
@@ -346,13 +367,14 @@ class HotfixService(QtCore.QObject):
             def work():
                 return stage_hotfix(path, self._download_digest, self._download_tag)
 
+            self._applying = True
             bg.run_bg(
                 work,
                 on_done=lambda ver: self._on_hotfix_applied(str(ver)),
                 on_error=lambda exc: self._on_hotfix_error(str(exc)),
             )
         except Exception as exc:
-            self._last_apply_fail_tag = self._download_tag
+            self._applying = False
             self.failed.emit(f"apply-exc:{exc}")
             self._busy = False
         finally:
@@ -363,19 +385,18 @@ class HotfixService(QtCore.QObject):
                     pass
 
     def _on_hotfix_applied(self, version: str):
-        self._busy = False
-        self._last_apply_fail_tag = ""
+        self._applying = self._busy = False
         try:
             if self._download_path is not None:
                 self._download_path.unlink(missing_ok=True)
         except Exception:
             pass
         if version:
+            self.pending_version = version
             self.applied.emit(version)
 
     def _on_hotfix_error(self, message: str):
-        self._busy = False
-        self._last_apply_fail_tag = self._download_tag
+        self._applying = self._busy = False
         try:
             if self._download_path is not None:
                 self._download_path.unlink(missing_ok=True)

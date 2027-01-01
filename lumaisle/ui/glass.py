@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """毛玻璃背景。
 
+参与录屏时不读取桌面，也不在工作线程切换窗口捕获属性。仅在系统确认排除捕获时，
 后台线程用 GDI StretchBlt(HALFTONE) 把灵动岛身后的屏幕区域直接缩成很小的图（灵动岛自身已设为
 不进入截图），再做一次平均模糊；主线程绘制时用平滑放大的纹理画刷填充形状 —— 边缘抗锯齿、任意形状。
 截屏要等 DWM 回读（10~30ms），所以绝不能放在 UI 线程里。
@@ -46,9 +47,19 @@ class BITMAPINFOHEADER(ctypes.Structure):
                 ("biClrImportant", W.DWORD)]
 
 
+_u32.SetWindowDisplayAffinity.argtypes = (W.HWND, W.DWORD)
+_u32.SetWindowDisplayAffinity.restype = W.BOOL
+_u32.GetWindowDisplayAffinity.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
+_u32.GetWindowDisplayAffinity.restype = W.BOOL
+
+
 def exclude_from_capture(hwnd: int, on: bool = True) -> bool:
     try:
-        return bool(_u32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if on else 0))
+        current = W.DWORD()
+        requested = WDA_EXCLUDEFROMCAPTURE if on else 0
+        if _u32.GetWindowDisplayAffinity(hwnd, ctypes.byref(current)) and current.value == requested:
+            return True
+        return bool(_u32.SetWindowDisplayAffinity(hwnd, requested))
     except Exception:  # noqa: BLE001
         return False
 
@@ -108,10 +119,19 @@ class Backdrop(QtCore.QObject):
         self._wake = threading.Event()
         self._stop = False
         self._thread = threading.Thread(target=self._run, name="lumaisle-glass", daemon=True)
-        # 参与屏幕捕获时：只在自己截取背景的那一瞬间把灵动岛排除，截完立即恢复
-        self.hwnd = 0
-        self.self_exclude = False
+        self.enabled = False
+        self._generation = 0
         self._started = False
+
+    def enable(self, on: bool):
+        # 切换模式时使已经进入 GDI 的旧帧失效；即使切出后立即切回也不能复用。
+        with self._lock:
+            self._generation += 1
+            self.enabled = on
+            self._want = None
+            self._sig = None
+            self.state = (None, QtCore.QRect(), .5)
+        self._wake.set()
 
     def start(self):
         if not self._started:
@@ -131,11 +151,14 @@ class Backdrop(QtCore.QObject):
         return self.state[2]
 
     def stop(self):
+        self.enable(False)
         self._stop = True
         self._wake.set()
 
     def request(self, screen: QtGui.QScreen, grect: QtCore.QRect, interval: float, urgent: bool = False):
         """grect：需要覆盖的全局逻辑区域；interval：期望的刷新间隔（秒）。"""
+        if not self.enabled:
+            return
         sg = screen.geometry()
         r = grect.intersected(sg)
         if r.width() < 4 or r.height() < 4:
@@ -146,7 +169,7 @@ class Backdrop(QtCore.QObject):
         py = sg.y() + round((r.y() - sg.y()) * dpr)
         phys = (px, py, round(r.width() * dpr), round(r.height() * dpr))
         with self._lock:
-            new = (QtCore.QRect(r), phys)
+            new = (QtCore.QRect(r), phys, self._generation)
             moved = self._want is None or self._want[0] != new[0]
             self._want = new
             self._interval = interval
@@ -158,7 +181,8 @@ class Backdrop(QtCore.QObject):
         while not self._stop:
             with self._lock:
                 interval = self._interval
-            self._wake.wait(max(0.0, interval - (time.perf_counter() - last)))
+                pending = self._want is not None
+            self._wake.wait(max(0.0, interval - (time.perf_counter() - last)) if pending else None)
             self._wake.clear()
             if self._stop:
                 break
@@ -177,16 +201,11 @@ class Backdrop(QtCore.QObject):
                 import traceback
                 traceback.print_exc()
 
-    def _capture(self, r: QtCore.QRect, phys):
+    def _capture(self, r: QtCore.QRect, phys, generation):
+        if not self.enabled or generation != self._generation:
+            return
         tw, th = max(2, r.width() // DOWN), max(2, r.height() // DOWN)
-        toggle = self.self_exclude and self.hwnd
-        if toggle:
-            _u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
-        try:
-            img = grab_tiny(phys[0], phys[1], phys[2], phys[3], tw, th)
-        finally:
-            if toggle:
-                _u32.SetWindowDisplayAffinity(self.hwnd, 0)
+        img = grab_tiny(*phys, tw, th)
         if img is None:
             return
         img = img.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)
@@ -195,9 +214,13 @@ class Backdrop(QtCore.QObject):
         sig = bytes(img.scaled(8, 4, QtCore.Qt.AspectRatioMode.IgnoreAspectRatio, mode).constBits())
         c = img.scaled(1, 1, QtCore.Qt.AspectRatioMode.IgnoreAspectRatio, mode).pixelColor(0, 0)
         lum = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
-        changed = sig != self._sig or r != self.rect
-        self._sig = sig
-        self.state = (img, QtCore.QRect(r), lum)
+        with self._lock:
+            if not self.enabled or self._want != (r, phys, generation):
+                return
+            changed = sig != self._sig or r != self.rect
+            self._sig = sig
+            if changed:
+                self.state = (img, QtCore.QRect(r), lum)
         self.ready.emit(changed)
 
     def covers(self, grect: QtCore.QRect) -> bool:

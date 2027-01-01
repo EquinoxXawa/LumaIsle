@@ -34,6 +34,47 @@ def protect(text: str) -> str:
     return "dpapi:" + base64.b64encode(data).decode("ascii")
 
 
+def configured_key(cfg, group):
+    token=cfg.get(group+'.key_enc','')
+    if token:
+        try:return unprotect(token)
+        except (ValueError,OSError,TypeError):return ''
+    return str(cfg.get(group+'.api_key') or '').strip()
+
+
+def migrate_keys(cfg):
+    # 两个密钥先验证能否解密，再一起提交；不修改用户指定的导入文件。
+    changes={}
+    for group in ('weather','translate'):
+        raw=cfg.get(group+'.api_key')
+        if raw and isinstance(raw,str):
+            encoded=protect(raw)
+            if unprotect(encoded)!=raw:raise ValueError('本机凭据校验失败')
+            changes[group]=encoded
+    import copy
+    accounts=copy.deepcopy(cfg.get('mail.imap',[]))
+    count=0
+    for account in accounts:
+        if isinstance(account,dict) and account.get('password'):
+            raw=account.pop('password')
+            encoded=protect(raw)
+            if unprotect(encoded)!=raw:raise ValueError('账户保护失败')
+            account['password_enc']=encoded
+            count+=1
+    if not changes and not count:return 0
+    previous=copy.deepcopy(cfg.data)
+    try:
+        if count:cfg.set('mail.imap',accounts,False)
+        for group,value in changes.items():
+            cfg.set(group+'.key_enc',value,False)
+            cfg.set(group+'.api_key','',False)
+        cfg.save()
+    except Exception:
+        cfg.data=previous
+        raise
+    return len(changes)+count
+
+
 def unprotect(token: str) -> str:
     token = str(token or "")
     if not token:

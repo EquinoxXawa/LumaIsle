@@ -171,7 +171,7 @@ def neck_path(edge: str, line: float, c: float, length: float, gap: float, t: fl
     m = edge_map(edge, line)
     half = length / 2
     tc = clamp(t, 0.0, 1.0)
-    ts = math.sqrt(tc)
+    ts = math.sqrt(smooth(tc))  # 刚刚拖离时渐进收腰，避免前几个像素液桥骤缩
     # 沙漏形液桥：边缘侧内凹圆角 -> 中间收腰 -> 本体侧内凹圆角
     wz = lerp(half, max(2.5, min(7.0, length * 0.035)), ts)        # 腰部半宽
     wz = lerp(1.0, wz, strength)

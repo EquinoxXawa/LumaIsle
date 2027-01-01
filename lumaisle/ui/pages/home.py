@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""主页（正在播放 + 快捷操作 + 自定义启动器）与消息页（QQ / 微信 / 邮件提醒）。"""
+"""光屿首页：海岬、播放台与快捷操作。"""
 from __future__ import annotations
 
 import os
@@ -9,303 +9,17 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.bg import launch
 from ...core.config import cfg, expand
-from ..anim import Spring, clamp
-from ..compact import LYRIC_SIZE_DEFAULT, LYRIC_SIZE_MAX, LYRIC_SIZE_MIN
-from ..theme import KIND_COLORS, G, W, icon_font, theme, ui_font
-from ..widgets import (Card, Hoverable, IconButton, Label, PillButton, ScrollArea, Slider, Themed, fmt_time, hbox,
+from ..anim import Motion, clamp
+from ..compact import LYRIC_SIZE_MAX, LYRIC_SIZE_MIN
+from ..theme import G, W, theme, ui_font
+from ..widgets import (Card, Hoverable, IconButton, Label, PillButton, Slider, Focusable, Tile, fmt_time, hbox,
                        painter, rounded_pixmap, vbox)
+from ..horizon import Cape, Stream
+from ..atmosphere import TileView
+from ...core.voyage import HOME, CARDS, ordered
 from .base import Page
 
 Qt = QtCore.Qt
-
-
-# ======================================================================== 播放卡片
-class Progress(QtWidgets.QWidget, Themed):
-    seek = QtCore.Signal(float)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(22)
-        self.pos_ = 0.0
-        self.dur = 0.0
-        self.stamp = 0.0
-        self.playing = False
-        self.hover = 0.0
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hook_theme()
-
-    def set_state(self, m: dict):
-        self.pos_ = float(m.get("position") or 0)
-        self.dur = float(m.get("duration") or 0)
-        self.stamp = float(m.get("stamp") or time.monotonic())
-        self.playing = bool(m.get("playing"))
-        self.update()
-
-    def current(self) -> float:
-        p = self.pos_ + ((time.monotonic() - self.stamp) if self.playing else 0)
-        return clamp(p, 0, self.dur) if self.dur else p
-
-    def mouseReleaseEvent(self, e):
-        if self.dur > 0:
-            self.seek.emit(clamp(e.position().x() / max(1, self.width()), 0, 1) * self.dur)
-
-    def paintEvent(self, e):
-        p = painter(self)
-        r = QtCore.QRectF(self.rect())
-        y = 6
-        th = 4 + 3 * self.hover
-        tr = QtCore.QRectF(0, y - th / 2, r.width(), th)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.track())
-        p.drawRoundedRect(tr, th / 2, th / 2)
-        cur = self.current()
-        if self.dur > 0:
-            p.setBrush(theme.text(0.85 + 0.15 * self.hover))
-            p.drawRoundedRect(QtCore.QRectF(0, y - th / 2, max(th, r.width() * cur / self.dur), th), th / 2, th / 2)
-        p.setFont(ui_font(10.5, num=True))
-        p.setPen(theme.text3())
-        p.drawText(QtCore.QRectF(0, 10, 60, 12), Qt.AlignmentFlag.AlignLeft, fmt_time(cur))
-        if self.dur > 0:
-            p.drawText(QtCore.QRectF(r.width() - 60, 10, 60, 12), Qt.AlignmentFlag.AlignRight, fmt_time(self.dur))
-
-
-class CoverView(QtWidgets.QWidget):
-    """封面：悬停时轻微放大上浮，并在身后透出封面主色的柔光。"""
-    def __init__(self, size: int, parent=None):
-        super().__init__(parent)
-        self.size_ = size
-        self.pm: QtGui.QPixmap | None = None
-        self.glow = QtGui.QColor(255, 255, 255, 0)
-        self.h = 0.0
-        self.setFixedSize(size + 12, size + 12)
-
-    def set_pixmap(self, pm, glow: QtGui.QColor | None):
-        self.pm = pm
-        self.glow = glow or QtGui.QColor(255, 255, 255, 0)
-        self.update()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        c = QtCore.QRectF(self.rect()).center()
-        s = 1.0 + 0.07 * self.h
-        r = QtCore.QRectF(0, 0, self.size_ * s, self.size_ * s)
-        r.moveCenter(c - QtCore.QPointF(0, 2.5 * self.h))
-        if self.h > 0.01 and self.glow.alpha():
-            g = QtGui.QRadialGradient(r.center() + QtCore.QPointF(0, 6), r.width() * 0.75)
-            col = QtGui.QColor(self.glow)
-            col.setAlpha(round(150 * self.h))
-            g.setColorAt(0, col)
-            col2 = QtGui.QColor(self.glow)
-            col2.setAlpha(0)
-            g.setColorAt(1, col2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(r.adjusted(-8, -4, 8, 14))
-        if self.pm is not None:
-            p.drawPixmap(r.toRect(), self.pm)
-
-
-class CoverTitle(QtWidgets.QWidget):
-    """封面在上方居中（正对播放键），标题压在封面下沿、向两侧延伸，但不超出播放卡片。"""
-    COVER = 58
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.pm: QtGui.QPixmap | None = None
-        self.glow = QtGui.QColor(255, 255, 255, 0)
-        self.h = 0.0
-        self.title = "未在播放"
-        self.sub = ""
-        self.setFixedHeight(self.COVER + 30)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed)
-        theme.changed.connect(self.update)
-
-    def set_pixmap(self, pm, glow):
-        self.pm = pm
-        self.glow = glow or QtGui.QColor(255, 255, 255, 0)
-        self.update()
-
-    def set_text(self, title, sub):
-        self.title, self.sub = title, sub
-        self.update()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        W_ = self.width()
-        s = 1.0 + 0.07 * self.h
-        size = self.COVER * s
-        cr = QtCore.QRectF(0, 0, size, size)
-        cr.moveCenter(QtCore.QPointF(W_ / 2, 4 + self.COVER / 2 - 2.5 * self.h))
-        if self.h > 0.01 and self.glow.alpha():
-            g = QtGui.QRadialGradient(cr.center() + QtCore.QPointF(0, 6), cr.width() * 0.8)
-            c1 = QtGui.QColor(self.glow)
-            c1.setAlpha(round(150 * self.h))
-            c2 = QtGui.QColor(self.glow)
-            c2.setAlpha(0)
-            g.setColorAt(0, c1)
-            g.setColorAt(1, c2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(cr.adjusted(-10, -6, 10, 14))
-        if self.pm is not None:
-            p.drawPixmap(cr.toRect(), self.pm)
-        # 标题：压住封面下沿，左右延伸（限制在卡片内），底下垫一块半透明玻璃保证可读
-        f = ui_font(13.5, W.DemiBold)
-        fm = QtGui.QFontMetrics(f)
-        text = self.title + (f"  ·  {self.sub}" if self.sub else "")
-        maxw = W_ - 16
-        text = fm.elidedText(text, Qt.TextElideMode.ElideRight, int(maxw - 20))
-        tw = fm.horizontalAdvance(text) + 20
-        tr = QtCore.QRectF((W_ - tw) / 2, cr.bottom() - 12, tw, fm.height() + 8)
-        p.setFont(f)
-        sh = QtGui.QColor(0, 0, 0, 120) if theme.dark else QtGui.QColor(255, 255, 255, 170)
-        p.setPen(sh)
-        for dx, dy in ((0, 1), (1, 0), (-1, 0), (0, -1)):
-            p.drawText(tr.translated(dx, dy), Qt.AlignmentFlag.AlignCenter, text)
-        p.setPen(theme.text())
-        p.drawText(tr, Qt.AlignmentFlag.AlignCenter, text)
-
-
-class MediaCard(Card):
-    def __init__(self, ctx, parent=None):
-        super().__init__(parent, 20)
-        self.ctx = ctx
-        self.cover_px: QtGui.QPixmap | None = None
-        self.cover = CoverTitle(self)
-        self._hov = Spring(0, 260, 0.6, 0.004)
-        self._ht = QtCore.QTimer(self, interval=16, timeout=self._hover_tick)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
-        self.title = Label("未在播放", 15, W.DemiBold)
-        self.artist = Label("", 12.5, level=2)
-        self.app = Label("", 11, level=3)
-        self.prog = Progress()
-        self.prev = IconButton(G.PREV, 34, 15, "上一首")
-        self.play = IconButton(G.PLAY, 40, 18, "播放 / 暂停", filled=True)
-        self.next = IconButton(G.NEXT, 34, 15, "下一首")
-        self.open_btn = PillButton("打开网易云", G.MUSIC, height=28)
-        self.prev.clicked.connect(lambda: ctx.media.prev())
-        self.next.clicked.connect(lambda: ctx.media.next())
-        self.play.clicked.connect(lambda: ctx.media.play_pause())
-        self.prog.seek.connect(lambda s: ctx.media.seek(s))
-        self.open_btn.clicked.connect(self._open_player)
-        self.open_btn.hide()
-        self.title.hide()
-        self.artist.hide()
-        self.app.hide()
-        ctrls = hbox(None, self.prev, self.play, self.next, None, spacing=8)   # 播放键正对封面
-        self.setLayout(vbox(self.cover, self.prog, ctrls, None, spacing=0, margins=(10, 6, 10, 6)))
-        self._tick = QtCore.QTimer(self, interval=500, timeout=self.prog.update)
-        self._set_cover(None)
-
-    # --- 悬停动画 ---
-    def enterEvent(self, e):
-        self._hov.to(1.0, 260, 0.6)
-        self._ht.start()
-
-    def leaveEvent(self, e):
-        self._hov.to(0.0, 220, 0.8)
-        self._ht.start()
-
-    def _hover_tick(self):
-        self._hov.step(0.016)
-        h = max(0.0, self._hov.x)
-        self.cover.h = h
-        self.cover.update()
-        self.prog.hover = h
-        self.prog.update()
-        self.update()
-        if self._hov.rest:
-            self._ht.stop()
-
-    def paintEvent(self, e):
-        """不画独立背景，直接嵌在灵动岛玻璃上（悬停时封面 / 进度条有动画）。"""
-        return
-
-    def _open_player(self):
-        items = cfg.get("launcher") or []
-        it = next((i for i in items if "cloudmusic" in str(i.get("path", "")).lower()), items[0] if items else None)
-        if it:
-            self.ctx.windows.open_or_focus(expand(it["path"]), it.get("exe"))
-
-    def _set_cover(self, img):
-        px = rounded_pixmap(img, 58, 13) if img is not None else None
-        glow = None
-        if img is not None:
-            q = img if isinstance(img, QtGui.QImage) else img.toImage()
-            glow = q.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
-            h, s_, v, _ = glow.getHsv()
-            glow = QtGui.QColor.fromHsv(max(0, h), min(255, int(s_ * 1.4) + 40), max(170, v))
-        if px is None:
-            pm = QtGui.QPixmap(116, 116)
-            pm.fill(Qt.GlobalColor.transparent)
-            p = QtGui.QPainter(pm)
-            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.card(1.6))
-            p.drawRoundedRect(QtCore.QRectF(0, 0, 116, 116), 26, 26)
-            p.setFont(icon_font(44))
-            p.setPen(theme.text(0.6))
-            p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, G.MUSIC)
-            p.end()
-            pm.setDevicePixelRatio(2)
-            px = pm
-        self.cover.set_pixmap(px, glow)
-
-    def set_cover(self, img):
-        self._set_cover(img)
-
-    def set_media(self, m: dict):
-        has = bool(m.get("has_session") and m.get("title"))
-        self.cover.set_text(m.get("title") or "未在播放", m.get("artist") or "")
-        self.play.set_glyph(G.PAUSE if m.get("playing") else G.PLAY)
-        self.prog.set_state(m)
-        self.prog.setVisible(True)
-        self.prog.setEnabled(has and (m.get("duration") or 0) > 0)
-        # 按钮始终可用：没有媒体会话（播放器没接入系统媒体控件）时会改发键盘媒体键
-
-        if m.get("playing"):
-            self._tick.start()
-        else:
-            self._tick.stop()
-
-
-# ======================================================================== 快捷操作 / 启动器
-class Action(Hoverable):
-    def __init__(self, glyph: str, title: str, parent=None):
-        super().__init__(parent)
-        self.glyph = glyph
-        self.title = title
-        self.on = False
-        self.setFixedHeight(58)
-
-    def set_on(self, on: bool, glyph: str | None = None, title: str | None = None):
-        self.on = on
-        if glyph:
-            self.glyph = glyph
-        if title:
-            self.title = title
-        self.update()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        sc = self.press_scale()
-        p.translate(r.center())
-        p.scale(sc, sc)
-        p.translate(-r.center())
-        if self._hover.x > 0.01:
-            c = theme.hover()
-            c.setAlphaF(c.alphaF() * self._hover.x)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(c)
-            p.drawRoundedRect(r, 16, 16)
-        col = theme.on_color() if self.on else theme.text(0.9)
-        p.setFont(icon_font(18))
-        p.setPen(col)
-        p.drawText(QtCore.QRectF(r.x(), r.y() + 6, r.width(), 26), Qt.AlignmentFlag.AlignCenter, self.glyph)
-        p.setFont(ui_font(11.5, W.DemiBold if self.on else W.Medium))
-        p.setPen(theme.on_color() if self.on else theme.text2())
-        p.drawText(QtCore.QRectF(r.x(), r.y() + 32, r.width(), 18), Qt.AlignmentFlag.AlignCenter, self.title)
 
 
 _icon_provider = None
@@ -358,6 +72,7 @@ class LaunchIcon(Hoverable):
             self.pm = file_icon(expand(icon_spec) or self.path)
         self.setFixedSize(44, 44)
         self.setToolTip(item.get("name", os.path.basename(self.path)))
+        self.setAccessibleName(self.toolTip())
         self.clicked.connect(self.run)
 
     def _set_icon(self, path):
@@ -395,33 +110,6 @@ class LaunchIcon(Hoverable):
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, (self.item.get("name") or "?")[:1])
 
 
-class PetWidget(QtWidgets.QWidget):
-    """主页中间的大号小形象：眼睛跟随光标，鼠标靠近时开心。"""
-    def __init__(self, parent=None, scale: float = 2.3):
-        super().__init__(parent)
-        from ..compact import PetFace
-        self.face = PetFace()
-        self.scale = scale
-        self.setMinimumWidth(round(64 * scale))
-        self._t = QtCore.QTimer(self, interval=16, timeout=self.update)
-        self._t.setTimerType(Qt.TimerType.PreciseTimer)
-        theme.changed.connect(self.update)
-
-    def showEvent(self, e):
-        self._t.start()
-
-    def hideEvent(self, e):
-        self._t.stop()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        c = QtCore.QRectF(self.rect()).center()
-        gc = QtCore.QPointF(self.mapToGlobal(c.toPoint()))
-        look = QtCore.QPointF(QtGui.QCursor.pos()) - gc
-        near = self.rect().adjusted(-24, -24, 24, 24).contains(self.mapFromGlobal(QtGui.QCursor.pos()))
-        self.face.paint(p, c.x(), c.y() - 4, self.scale, 1.0, look, near)
-
-
 class LaunchStrip(QtWidgets.QScrollArea):
     """启动器横条：应用多到放不下时，滚轮横向平滑滚动（不显示滚动条）。"""
     def __init__(self, parent=None):
@@ -455,19 +143,210 @@ class LaunchStrip(QtWidgets.QScrollArea):
         start = self._anim.endValue() if self._anim.state() == QtCore.QAbstractAnimation.State.Running else bar.value()
         target = max(0, min(bar.maximum(), int(start) - d))
         self._anim.stop()
+        if Motion.reduced:
+            bar.setValue(target)
+            e.accept()
+            return
         self._anim.setStartValue(bar.value())
         self._anim.setEndValue(target)
         self._anim.start()
         e.accept()
 
 
+class Pilot(QtWidgets.QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        from ..compact import PetFace
+        self.face = PetFace()
+        self.in_transit = False
+        self.setFixedSize(146, 102)
+        self.timer = QtCore.QTimer(self, interval=Motion.FRAME_MS, timeout=self.update)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+
+    def on_settled(self):
+        if self.isVisible() and not Motion.reduced:
+            self.timer.start()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+
+    def paintEvent(self, event):
+        if not self.in_transit:
+            center = QtCore.QRectF(self.rect()).center() - QtCore.QPointF(0, 2)
+            self.draw_face(painter(self), center, self.width() / 64, self)
+
+    def draw_face(self, p, center, scale, parent):
+        look = QtCore.QPointF(parent.mapFromGlobal(QtGui.QCursor.pos())) - center
+        self.face.spread = self.face.tilt = 0.0
+        near = abs(look.x()) < 38*scale and abs(look.y()) < 28*scale
+        self.face.paint(p, center.x(), center.y(), scale, 1., look, near)
+
+
+class SeekLine(Focusable):
+    seek = QtCore.Signal(float)
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName("播放进度，左右键跳转五秒")
+        self.setFixedHeight(24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.track = {}
+        self.duration = 0.
+        self.preview = None
+        theme.changed.connect(self.update)
+
+    def current(self):
+        pos = self.track.get("position") or 0.
+        if self.track.get("playing") and self.track.get("stamp"):
+            pos += (time.monotonic() - self.track["stamp"]) * self.track.get("rate", 1.)
+        return clamp(pos, 0, self.duration)
+
+    def mouseMoveEvent(self, event):
+        self.preview = self.duration * clamp((event.position().x()-43) / max(1, self.width()-86), 0, 1)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.preview = None
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.mouseMoveEvent(event)
+            self.seek.emit(self.preview)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.seek.emit(clamp(self.current() + (5 if event.key() == Qt.Key.Key_Right else -5), 0, self.duration))
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        p = painter(self)
+        p.setFont(ui_font(11, num=True))
+        p.setPen(theme.text2())
+        pos = self.current() if self.preview is None else self.preview
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter, fmt_time(pos))
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt_time(self.duration))
+        length = max(1, self.width() - 86)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.track())
+        p.drawRoundedRect(QtCore.QRectF(43, 10, length, 4), 2, 2)
+        p.setBrush(theme.accent)
+        x = length * pos / max(.01, self.duration)
+        p.drawRoundedRect(QtCore.QRectF(43, 10, x, 4), 2, 2)
+        if self.preview is not None or self.hasFocus():
+            p.drawEllipse(QtCore.QPointF(43+x, 12), 4, 4)
+
+
+class Player(Card):
+    def __init__(self, ctx):
+        super().__init__()
+        self.cover = IconButton(G.MUSIC, 44, 20, "打开音乐播放台", filled=True)
+        self.cover.clicked.connect(self._lyrics)
+        self.ctx = ctx
+        self.title = Label("未在播放", 15, W.DemiBold)
+        self.artist = Label("使用系统媒体键控制播放器", 11, level=2)
+        self.prev = IconButton(G.PREV, 32, 14, "上一首")
+        self.play = IconButton(G.PLAY, 40, 17, "播放或暂停")
+        self.play.set_active(True)
+        self.next = IconButton(G.NEXT, 32, 14, "下一首")
+        self.prev.clicked.connect(lambda: ctx.media.prev())
+        self.next.clicked.connect(lambda: ctx.media.next())
+        self.play.clicked.connect(lambda: ctx.media.play_pause())
+        self.prog = SeekLine()
+        self.prog.seek.connect(lambda seconds: ctx.media.seek(seconds))
+        self.prog.hide()
+        self._tick = QtCore.QTimer(self, interval=500, timeout=self.prog.update)
+        self.art = QtWidgets.QLabel(self.cover)
+        self.art.setGeometry(self.cover.rect())
+        self.art.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.art.hide()
+        for control in (self.prev,self.next,self.play):control.setEnabled(False)
+        self.setLayout(vbox(hbox(self.cover, (vbox(self.title, self.artist, spacing=1), 1), self.prev, self.play,
+                                  self.next, spacing=6), self.prog, spacing=2, margins=(12, 9, 10, 9)))
+
+    def _lyrics(self):
+        isl = self.ctx.island
+        if isl and 'music' in isl.nav.keys():
+            isl.follow('music')
+        elif isl and 'lyrics' in isl.nav.keys():
+            isl.follow('lyrics')
+
+    def set_cover(self, img):
+        pm = rounded_pixmap(img, 44, 11)
+        self.art.setVisible(pm is not None)
+        if pm is not None:
+            self.art.setPixmap(pm)
+
+    def set_media(self, m):
+        title = m.get("title") or ""
+        if title != self.prog.track.get("title"):
+            self.prog.preview = None
+        self.title.setText(title or "未在播放")
+        self.artist.setText(" · ".join(filter(None, (m.get("artist"), m.get("app_name")))) or
+                            ("正在播放" if m.get("playing") else "使用系统媒体键控制播放器"))
+        self.title.setToolTip(title)
+        self.play.set_glyph(G.PAUSE if m.get("playing") else G.PLAY)
+        available=bool(title or m.get('has_session'))
+        self.play.setEnabled(available and m.get('can_toggle',True))
+        self.prev.setEnabled(available and m.get('can_prev',True))
+        self.next.setEnabled(available and m.get('can_next',True))
+        self.prog.track = m
+        self.prog.duration = float(m.get("duration") or 0) if title else 0
+        if not title:
+            self.set_cover(None)
+        self.prog.setVisible(self.prog.duration > 0)
+        self.prog.setEnabled(bool(m.get('can_seek',self.prog.duration>0)))
+        self.prog.update()
+        self._clock()
+
+    def _clock(self):
+        if self.prog.track.get("playing") and self.prog.isVisible():
+            if not self._tick.isActive():
+                self._tick.start()
+        else:
+            self._tick.stop()
+
+    def showEvent(self, event):
+        self.cover.setEnabled(bool(self.ctx.island and {'music','lyrics'}.intersection(self.ctx.island.nav.keys())))
+        self._clock()
+
+    def hideEvent(self, event):
+        self._tick.stop()
+
+
+class Action(Tile):
+    def __init__(self, glyph, title):
+        super().__init__(glyph, title, height=46)
+        self.setMinimumWidth(0)
+
+    def set_on(self, on, glyph=None, title=None):
+        self.glyph = glyph or self.glyph
+        self.title = title or self.title
+        self.setAccessibleName(self.title)
+        self.set_state(on)
+        self.update()
+
+
 class HomePage(Page):
-    key, glyph, title, height = "home", G.HOME, "主页", 316
+    key, glyph, title = "home", G.HOME, "主页"
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.media = MediaCard(ctx)
-        self.media.setFixedHeight(156)
+        self._narrow = None
+        self.hero = Cape()
+        self.pet = Pilot(self.hero)
+        self.clock = Label("", 36, W.DemiBold, num=True)
+        self.date = Label("", 12, W.Medium, level=2)
+        self.weather = PillButton("天气", G.CLOUD, height=26)
+        self.weather.clicked.connect(lambda: self.island and self.island.follow("weather"))
+        self.hero.setLayout(hbox(vbox(self.date, self.clock, hbox(self.weather, None), spacing=1), None,
+                                  margins=(18, 6, 8, 6)))
+        self.hero.installEventFilter(self)
+        self._minute = QtCore.QTimer(self, singleShot=True, timeout=self._time)
+        self._time()
+        self.media = Player(ctx)
         self.a_pin = Action(G.UNPIN, "保持展开")
         self.a_pt = Action(G.POINTER, "可穿透")
         self.a_mute = Action(G.VOLUME, "静音")
@@ -475,41 +354,195 @@ class HomePage(Page):
         self.a_mute.clicked.connect(lambda: ctx.audio.toggle_mute())
         self.a_live.clicked.connect(self._toggle_live)
         ctx.live.running_changed.connect(lambda on: self.a_live.set_on(on, None, "聆听中" if on else "实时字幕"))
-        grid = QtWidgets.QGridLayout()
-        grid.setSpacing(8)
-        grid.addWidget(self.a_pin, 0, 0)
-        grid.addWidget(self.a_pt, 0, 1)
-        grid.addWidget(self.a_mute, 1, 0)
-        grid.addWidget(self.a_live, 1, 1)
-        gw = QtWidgets.QWidget()
-        gw.setLayout(grid)
-        gw.setFixedWidth(150)
+        self.grid = QtWidgets.QGridLayout()
+        self.grid.setSpacing(6)
         self.strip = LaunchStrip()
         self.launch_row = self.strip.row
         self.build_launcher()
-        self.pet = PetWidget()
-        # 播放卡贴左、四个按钮贴右，各自收窄；中间整块留给小形象
-        self.media.setFixedWidth(200)
-        self.lyric_label = Label("歌词大小", 11.5, level=2)
-        self.lyric_label.setFixedWidth(64)
-        self.lyric_slider = Slider(G.TRANSLATE, height=26)
-        self.lyric_slider.label = f"{LYRIC_SIZE_DEFAULT}px"
-        self.lyric_slider.setToolTip("拖动调整歌词字号，灵动岛会自动适配大小")
-        lyric_row = hbox(self.lyric_label, (self.lyric_slider, 1), spacing=8)
-        self.btn_trans = PillButton("翻译 开", G.TRANSLATE, height=26)
-        self.btn_trans.setToolTip("在歌词下方显示翻译行（网易云歌词可用时）")
-        self.btn_karaoke = PillButton("歌词跟随 开", G.MUSIC, height=26)
-        self.btn_karaoke.setToolTip("当前歌词行按播放进度跟随着色")
-        self.btn_off_minus = PillButton("提前 0.5s", height=26)
-        self.btn_off_minus.setToolTip("歌词提前 0.5 秒")
-        self.btn_off_plus = PillButton("延后 0.5s", height=26)
-        self.btn_off_plus.setToolTip("歌词延后 0.5 秒")
-        self.lyric_offset_label = Label("偏移 0.0s", 11.5, level=2, num=True)
-        self.lyric_offset_label.setFixedWidth(74)
-        lopt_row = hbox(self.btn_trans, self.btn_karaoke, None, self.btn_off_minus,
-                        self.lyric_offset_label, self.btn_off_plus, spacing=6)
-        lay = vbox(hbox(self.media, (self.pet, 1), gw, spacing=12), lyric_row, lopt_row, self.strip, spacing=7)
-        self.setLayout(lay)
+        self.tune = PillButton("歌词调节", G.SLIDERS, height=30)
+        self.tune.clicked.connect(self._toggle_options)
+        self.tune.setFixedWidth(108)
+        self.inbox = PillButton("消息", G.MESSAGE, height=30)
+        self.inbox.clicked.connect(lambda: self.island.follow("msg"))
+        ctx.notify.counts_changed.connect(self._unread)
+        self.lyric_slider = Slider(G.TRANSLATE, height=28)
+        self.lyric_slider.setAccessibleName("歌词字号")
+        self.lyric_slider.keyboard_step = 1 / (LYRIC_SIZE_MAX - LYRIC_SIZE_MIN)
+        self.btn_trans = PillButton("翻译 开", G.TRANSLATE, height=28)
+        self.btn_karaoke = PillButton("歌词跟随 开", G.MUSIC, height=28)
+        self.btn_off_minus = PillButton("提前 0.1s", height=28)
+        self.btn_off_plus = PillButton("延后 0.1s", height=28)
+        self.lyric_offset_label = Label("偏移 0.0s", 12, level=2, num=True, align=Qt.AlignmentFlag.AlignCenter)
+        self._options = hbox(hbox(self.btn_trans, self.btn_karaoke, None, spacing=6),
+                              hbox(self.btn_off_minus, self.lyric_offset_label, self.btn_off_plus, spacing=6))
+        self.panel = Card()
+        self.panel.setLayout(vbox(hbox(Label("歌词字号", 12), (self.lyric_slider, 1)), self._options,
+                                  spacing=6, margins=(10, 6, 10, 6)))
+        self.panel.hide()
+        self.work = PillButton("任务", G.PULSE, height=30)
+        self.work.clicked.connect(self._toggle_work)
+        self.work.setToolTip("查看正在进行的下载、翻译和本机任务")
+        self.work.hide()
+        self.jobs = Stream("进行中的任务，点击或回车查看")
+        self.jobs.itemClicked.connect(self._open_job)
+        self.jobs.itemActivated.connect(self._open_job)
+        self.jobs.hide()
+        self.dock = hbox(self.inbox, (self.strip, 1), None, self.work, self.tune, spacing=6)
+        self.action_box=QtWidgets.QWidget();self.action_box.setLayout(self.grid)
+        self.grid.setContentsMargins(0,0,0,0)
+        self.launch=QtWidgets.QWidget();self.launch.setLayout(self.dock)
+        self.dock.setContentsMargins(0,0,0,0)
+        self.tiles=dict(hero=self.hero,player=self.media,actions=self.action_box,launcher=self.launch,
+                        pulse=TileView(ctx,'pulse'),today=TileView(ctx,'today'))
+        # 隐藏卡片也必须归属主页；在加入网格前 show() 会短暂创建独立桌面窗口。
+        for tile in self.tiles.values():
+            tile.setParent(self)
+        self.cards=QtWidgets.QGridLayout();self.cards.setContentsMargins(0,0,0,0);self.cards.setSpacing(8)
+        self.setLayout(vbox(self.cards,self.panel,self.jobs,spacing=8,margins=(2,2,2,2)))
+        self.layout_scene=''
+        self._base_height=318
+        self.reflow()
+        self.adapt_width(616)
+
+    def reflow(self):
+        profile=self.layout_scene or cfg.get('hub.layout','companion')
+        preset=HOME.get(profile,HOME['companion'])
+        order=ordered(cfg.get('hub.order') if not self.layout_scene else [],preset)
+        hidden=set(cfg.get('hub.hidden') or ())
+        large=cfg.get('hub.large') or []
+        cols=1 if self._narrow or cfg.get('hub.columns')==1 else 2
+        if profile=='music' and not self.layout_scene:large=[*large,'hero']
+        for tile in self.tiles.values():self.cards.removeWidget(tile)
+        row=col=height=prev=0
+        for key in order:
+            widget=self.tiles[key]
+            visible=key not in hidden or key=='hero'
+            if key=='player' and profile!='music' and not self.media.prog.track.get('title'):
+                visible=False
+            widget.setVisible(visible)
+            if not visible:continue
+            span=cols if key not in ('pulse','today') or key in large else 1
+            if col+span>cols:
+                height+=prev+8;row+=1;col=prev=0
+            h={'hero':148 if key in large else 124,'player':110 if key in large else 90,
+               'actions':98 if self._narrow else 46,'launcher':32 if self.strip.isHidden() else 46}.get(key,86 if key in large else 80)
+            widget.setFixedHeight(h);self.cards.addWidget(widget,row,col,1,span);prev=max(prev,h);col+=span
+        self.cards.setColumnStretch(0,1);self.cards.setColumnStretch(1,1 if cols==2 else 0)
+        self._base_height=height+prev+4
+        self.height=self._height()
+        self.updateGeometry()
+
+    def eventFilter(self, obj, event):
+        if obj is self.hero and event.type() == QtCore.QEvent.Type.Resize:
+            w = obj.width()
+            if w < 475:
+                self.pet.setFixedSize(78, 56)
+                self.pet.move(max(137,round(w*.54)-39), 32)
+            else:
+                self.pet.setFixedSize(146, 102)
+                self.pet.move(w - 312, 11)
+        return super().eventFilter(obj, event)
+
+    def _time(self):
+        t = time.localtime()
+        greeting = '早上好' if 5<=t.tm_hour<11 else '午安' if 11<=t.tm_hour<14 else '下午好' if 14<=t.tm_hour<18 else '晚上好' if t.tm_hour>=18 else '夜深了'
+        self.date.setText(f"{greeting}  ·  {t.tm_mon} 月 {t.tm_mday} 日  周{'一二三四五六日'[t.tm_wday]}")
+        self.clock.setText(time.strftime("%I:%M %p" if cfg.get('public.clock12') else "%H:%M",t))
+        if self.active:
+            self._minute.start((60-t.tm_sec)*1000+20)
+
+    def set_weather(self, d):
+        self.hero.conditions=str(d.get('icon') or '')
+        self.hero.update()
+        if d.get("temp") is None:
+            self.weather.set_text("查看天气")
+        else:
+            self.weather.set_text(f"{(d.get('name') or d.get('city') or '')[:5]}  {round(d['temp'])}°  {d.get('desc', '')}".strip())
+
+    def _unread(self, counts):
+        count = sum(counts.values())
+        self.inbox.set_text(f"消息  {count}" if count else "消息")
+
+    def on_show(self):
+        super().on_show()
+        self._time()
+        old_height=self.height
+        self.reflow()
+        if self.island and old_height!=self.height:self.island.page_size_changed()
+        self._unread(self.ctx.notify.counts)
+        if self.island is not None:
+            self.update_work()
+        self.dock.setStretch(2, 1 if self.strip.isHidden() else 0)
+        self.weather.setVisible(not self.island or "weather" in self.island.nav.keys())
+
+    def on_settled(self):
+        self.pet.on_settled()
+
+    def on_hide(self):
+        self.pet.timer.stop()
+        self._minute.stop()
+        super().on_hide()
+
+    def update_work(self):
+        jobs = self.island.work.jobs
+        self.work.setVisible(bool(jobs))
+        text = f"任务 {len(jobs)}"
+        if self.work.text != text:
+            self.work.set_text(text)
+        self.inbox.setVisible(not jobs and self.strip.isHidden() and "msg" in self.island.nav.keys())
+        if not jobs:
+            self.jobs.populate([])
+            self.jobs.hide()
+            self.work.set_primary(False)
+        if not self.jobs.isHidden():
+            self.jobs.setFixedHeight(57 * min(3, len(jobs)))
+            self.jobs.populate([(job.route, job.glyph, job.title, job.status, "查看", job.tone, None) for job in jobs])
+        self.set_height(self._height())
+
+    def visit_item(self, key):
+        if key == 'tasks' and self.jobs.isHidden() and self.island.work.jobs:
+            self._toggle_work()
+
+    def _toggle_work(self):
+        self.panel.hide()
+        self.tune.set_primary(False)
+        self.tune.set_text("歌词调节")
+        self.jobs.setVisible(self.jobs.isHidden())
+        self.work.set_primary(not self.jobs.isHidden())
+        self.update_work()
+
+    def _open_job(self, item):
+        row = self.jobs.row(item)
+        if self.active and 0 <= row < len(self.jobs.keys):
+            self.island.follow(*self.jobs.keys[row])
+
+    def _toggle_options(self):
+        self.jobs.hide()
+        self.work.set_primary(False)
+        opening = self.panel.isHidden()
+        self.panel.setVisible(opening)
+        self.tune.set_primary(opening)
+        self.tune.set_text("收起调节" if opening else "歌词调节")
+        self.set_height(self._height())
+
+    def _height(self):
+        base = self._base_height
+        if not self.jobs.isHidden():
+            return base + self.jobs.height() + 8
+        return base + (0 if self.panel.isHidden() else (118 if self._narrow else 84))
+
+    def adapt_width(self, width):
+        if self._narrow == (width < 545):
+            return
+        self._narrow = width < 545
+        self.reflow()
+        cols = 2 if self._narrow else 4
+        self.weather.setMaximumWidth(170 if self._narrow else 244)
+        self.weather._fit()
+        for j, btn in enumerate((self.a_pin, self.a_pt, self.a_mute, self.a_live)):
+            self.grid.addWidget(btn, *divmod(j, cols))
+        self._options.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if self._narrow
+                                   else QtWidgets.QBoxLayout.Direction.LeftToRight)
 
     def set_lyric_size(self, px: int):
         try:
@@ -524,8 +557,10 @@ class HomePage(Page):
 
     def set_lyric_options(self, offset_ms: int, translation: bool, karaoke: bool):
         self.btn_trans.set_text("翻译 开" if translation else "翻译 关")
+        self.btn_trans.set_primary(translation)
         self.btn_karaoke.set_text("歌词跟随 开" if karaoke else "歌词跟随 关")
-        self.lyric_offset_label.setText(f"偏移 {offset_ms / 1000.0:+.1f}s")
+        self.btn_karaoke.set_primary(karaoke)
+        self.lyric_offset_label.setText(f"本曲 {offset_ms / 1000.0:+.1f}s")
 
     def build_launcher(self):
         while self.launch_row.count():
@@ -535,6 +570,12 @@ class HomePage(Page):
         for item in cfg.get("launcher") or []:
             self.launch_row.addWidget(LaunchIcon(item, self._open))
         self.launch_row.addStretch(1)
+        self.strip.setVisible(bool(cfg.get("launcher")))
+        if hasattr(self, 'dock'):
+            self.dock.setStretch(2, 1 if self.strip.isHidden() else 0)
+            if self.island is not None:
+                self.update_work()
+            self.set_height(self._height())
 
     def _open(self, path, exe=None, args=None):
         res = self.ctx.windows.open_or_focus(path, exe, args)
@@ -543,155 +584,9 @@ class HomePage(Page):
 
     def _toggle_live(self):
         self.ctx.live.toggle()
-        if self.ctx.live.running and self.island:
+        if self.ctx.live.running and self.island and "trans" in self.island.nav.keys():
             self.ctx.pages["trans"].show_live()
             self.island.show_page("trans")
 
     def set_muted(self, muted: bool):
         self.a_mute.set_on(muted, G.MUTE if muted else G.VOLUME, "已静音" if muted else "静音")
-
-
-def cfg_path():
-    from ...core.config import CONFIG_PATH
-    return CONFIG_PATH
-
-
-# ======================================================================== 消息
-class AppTile(Hoverable):
-    def __init__(self, kind: str, name: str, glyph: str, parent=None):
-        super().__init__(parent)
-        self.kind, self.name, self.glyph = kind, name, glyph
-        self.count = 0
-        self.last = ""
-        self.setFixedHeight(84)
-
-    def set_count(self, n: int, last: str = ""):
-        self.count, self.last = n, last
-        self.update()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        s = self.press_scale()
-        p.translate(r.center())
-        p.scale(s, s)
-        p.translate(-r.center())
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.card(1.0 + 0.6 * self._hover.x))
-        p.drawRoundedRect(r, 18, 18)
-        col = KIND_COLORS.get(self.kind, KIND_COLORS["other"])
-        cr = QtCore.QRectF(r.x() + 12, r.y() + 12, 30, 30)
-        p.setBrush(col)
-        p.drawEllipse(cr)
-        p.setFont(icon_font(14))
-        p.setPen(QtGui.QColor("white"))
-        p.drawText(cr, Qt.AlignmentFlag.AlignCenter, self.glyph)
-        p.setFont(ui_font(13, W.DemiBold))
-        p.setPen(theme.text())
-        p.drawText(QtCore.QRectF(cr.right() + 8, cr.y(), 120, 30), Qt.AlignmentFlag.AlignVCenter, self.name)
-        p.setFont(ui_font(22, W.Bold, num=True))
-        p.setPen(col if self.count else theme.text3())
-        p.drawText(QtCore.QRectF(r.x() + 14, r.y() + 46, r.width() - 28, 30), Qt.AlignmentFlag.AlignVCenter,
-                   str(self.count) if self.count else "0")
-        p.setFont(ui_font(11))
-        p.setPen(theme.text3())
-        p.drawText(QtCore.QRectF(r.x() + 14, r.y() + 46, r.width() - 26, 30),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   self.last or "")
-
-
-class HistoryList(QtWidgets.QWidget, Themed):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.rows: list[dict] = []
-        self._hook_theme()
-
-    def set_rows(self, rows):
-        self.rows = rows[:30]
-        self.setFixedHeight(max(30, len(self.rows) * 30))
-        self.update()
-
-    def paintEvent(self, e):
-        p = painter(self)
-        if not self.rows:
-            p.setFont(ui_font(12))
-            p.setPen(theme.text3())
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "暂无")
-            return
-        for i, r in enumerate(self.rows):
-            y = i * 30
-            col = KIND_COLORS.get(r.get("kind"), KIND_COLORS["other"])
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QtCore.QPointF(10, y + 15), 4, 4)
-            p.setFont(ui_font(12.5, W.Medium))
-            p.setPen(theme.text())
-            p.drawText(QtCore.QRectF(24, y, 80, 30), Qt.AlignmentFlag.AlignVCenter, r.get("name", ""))
-            kind = r.get("kind")
-            desc = "新邮件" if kind == "mail" else (f"{r['sender']} 发来消息" if r.get("sender") else "新消息")
-            p.setFont(ui_font(12.5))
-            p.setPen(theme.text2())
-            p.drawText(QtCore.QRectF(100, y, self.width() - 170, 30), Qt.AlignmentFlag.AlignVCenter,
-                       QtGui.QFontMetrics(p.font()).elidedText(desc, Qt.TextElideMode.ElideRight, self.width() - 170))
-            p.setFont(ui_font(11.5, num=True))
-            p.setPen(theme.text3())
-            p.drawText(QtCore.QRectF(self.width() - 64, y, 60, 30), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                       time.strftime("%H:%M", time.localtime(r.get("time", 0))))
-
-
-class MessagesPage(Page):
-    key, glyph, title, height = "msg", G.MESSAGE, "消息", 356
-
-    def __init__(self, ctx):
-        super().__init__(ctx)
-        self.tiles = {
-            "qq": AppTile("qq", "QQ", G.CHAT),
-            "wechat": AppTile("wechat", "微信", G.MESSAGE),
-            "mail": AppTile("mail", "邮件", G.MAIL),
-        }
-        for k, t in self.tiles.items():
-            t.clicked.connect(lambda k=k: self._open(k))
-        self.hist = HistoryList()
-        sc = ScrollArea()
-        lay = QtWidgets.QVBoxLayout(sc.inner)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.hist)
-        lay.addStretch(1)
-        clear = PillButton("全部已读", G.CHECK, height=26)
-        clear.clicked.connect(self._clear_all)
-        head = hbox(None, clear)
-        self.dl_title = Label("下载与任务", 12.5, W.DemiBold)
-        self.dl_body = Label("暂无下载任务", 11, level=2, wrap=True)
-        self.dl_card = Card(radius=18)
-        self.dl_card.setLayout(vbox(self.dl_title, self.dl_body, spacing=3, margins=(14, 8, 14, 8)))
-        self.setLayout(vbox(hbox(*self.tiles.values(), spacing=8), head, self.dl_card, (sc, 1), spacing=8))
-
-    def _open(self, kind):
-        self.ctx.notify.open(kind)
-        if self.island:
-            self.island.collapse()
-
-    def _clear_all(self):
-        for k in list(self.ctx.notify.counts):
-            self.ctx.notify.clear(k)
-
-    def refresh(self):
-        counts = self.ctx.notify.counts
-        hist = list(self.ctx.notify.history)
-        for k, t in self.tiles.items():
-            last = next((h for h in hist if h.get("kind") == k), None)
-            t.set_count(counts.get(k, 0), time.strftime("%H:%M", time.localtime(last["time"])) if last else "")
-        self.hist.set_rows(hist)
-
-    def set_downloads(self, active, recent):
-        lines = []
-        for d in list(active or [])[:2]:
-            sp = f" · {fmt_bytes(d.get('speed', 0), True)}/s" if d.get("speed") else ""
-            lines.append(f"↓ {d.get('name', '')} · {fmt_bytes(d.get('size', 0), True)}{sp}")
-        for d in list(recent or [])[:2]:
-            lines.append(f"✓ {d.get('name', '')} · {time.strftime('%H:%M', time.localtime(d.get('time', 0)))}")
-        self.dl_body.setText("\n".join(lines) if lines else "暂无下载任务（监听下载文件夹）")
-
-    def on_show(self):
-        super().on_show()
-        self.refresh()

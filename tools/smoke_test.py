@@ -49,7 +49,7 @@ def test_themes():
             theme.set_mode(name)
     finally:
         theme.set_mode(old)
-    assert len([x for x in THEME_NAMES if x[0].startswith("brim-")]) >= 7
+    assert {key for key, _ in THEME_NAMES} >= {"auto", "harbor", "mist", "fern", "tide", "iris", "jade", "dusk", "glacier", "plum", "sand", "slate"}
 
 
 def test_degraded_pages():

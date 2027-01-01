@@ -43,8 +43,10 @@ def prepare_runtime(runtime, embed_zip):
 
 def copy_application(payload):
     sources = [ROOT / file for file in ("run.pyw", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "README.md", "config.example.json",
-                                         "scripts/download_models.py", "lumaisle/live/LICENSE-YishengTranslator.txt")]
+                                         "scripts/download_models.py", "scripts/luma_task.py", "lumaisle/live/LICENSE-YishengTranslator.txt",
+                                         "third_party/LICENSE-Apache-2.0.txt")]
     sources.extend((ROOT / "lumaisle").rglob("*.py"))
+    sources.extend((ROOT / "assets" / "cues").glob("*.wav"))
     for source in sources:
         dest = payload / source.relative_to(ROOT)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +54,7 @@ def copy_application(payload):
     brand_src = ROOT / "assets" / "brand"
     brand_dst = payload / "assets" / "brand"
     brand_dst.mkdir(parents=True, exist_ok=True)
-    for name in ("lumaisle.ico", "lumaisle_64.png", "lumaisle_256.png"):
+    for name in ("lumaisle.ico", "lumaisle_tray.ico", "lumaisle_64.png", "lumaisle_256.png"):
         shutil.copyfile(brand_src / name, brand_dst / name)
 
 
@@ -103,6 +105,9 @@ def main():
         prepare_runtime(payload / "runtime", embed_zip)
         copy_application(payload)
         check_payload(payload)
+        # Uncompressed size for the shell, part of the private build only.
+        size = sum(p.stat().st_size for p in payload.rglob('*') if p.is_file())
+        (args.output / 'payload-bytes.txt').write_text(str(size), encoding='ascii')
         cleanup = work / "cleanup.iss"
         write_cache_cleanup(payload, cleanup)
         subprocess.run([str(args.iscc.resolve()), f"/DAppVersion={args.version}", f"/DPayload={payload}",

@@ -11,8 +11,41 @@ NUM_FAMILIES = ["HarmonyOS Sans", "Segoe UI Variable Display", "Segoe UI"]
 ICON_FAMILIES = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
 
 
+class UI:
+    """共享逻辑像素；DPI 由 Qt 处理，不再额外乘屏幕倍率。"""
+    CAPTION, BODY, TITLE, METRIC = 11, 13, 15, 20
+    GAP, INSET, GUTTER = 8, 12, 16
+    FIELD_RADIUS, CARD_RADIUS, PANEL_RADIUS = 10, 16, 30
+    FIELD_HEIGHT, ROW_HEIGHT = 34, 38
+    NARROW = 520
+
+
+def relative_luminance(color: QtGui.QColor) -> float:
+    def linear(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return sum(linear(c) * w for c, w in zip(color.getRgbF(), (0.2126, 0.7152, 0.0722)))
+
+
+def contrasting_ink(background: QtGui.QColor) -> QtGui.QColor:
+    return QtGui.QColor("#101322" if relative_luminance(background) > 0.20 else "#ffffff")
+
+
+def readable_accent(accent: QtGui.QColor, surface: QtGui.QColor) -> QtGui.QColor:
+    """保留品牌色相，仅把用作文字的强调色调到参考底色的可读范围。"""
+    bg = relative_luminance(surface)
+    target = contrasting_ink(surface)
+    for i in range(17):
+        ink = QtGui.QColor.fromRgbF(*(a + (b - a) * i / 16 for a, b in
+                                     zip(accent.getRgbF()[:3], target.getRgbF()[:3])))
+        fg = relative_luminance(ink)
+        if (max(fg, bg) + 0.05) / (min(fg, bg) + 0.05) >= 4.5:
+            return ink
+    return target
+
+
 class G:
     """Segoe Fluent Icons 码位。"""
+    BACK = "\uE72B"
     HOME = "\uE80F"
     MESSAGE = "\uE8BD"
     MAIL = "\uE715"
@@ -67,7 +100,8 @@ class G:
 @lru_cache(maxsize=160)
 def _ui_font_cached(px: int, weight: QtGui.QFont.Weight, num: bool) -> QtGui.QFont:
     f = QtGui.QFont()
-    f.setFamilies(NUM_FAMILIES + UI_FAMILIES if num else UI_FAMILIES)
+    font = custom.get('font') if getattr(globals().get('theme'), 'pal_name', '') == 'atelier' else ''
+    f.setFamilies(NUM_FAMILIES + UI_FAMILIES if num else ([font] if font else []) + list(UI_FAMILIES))
     f.setPixelSize(max(1, px))
     f.setWeight(weight)
     f.setHintingPreference(QtGui.QFont.HintingPreference.PreferNoHinting)
@@ -99,54 +133,61 @@ def ui_metrics(px: float, weight: QtGui.QFont.Weight = QtGui.QFont.Weight.Normal
 W = QtGui.QFont.Weight
 
 
-# 每个主题一套色板。文字色 text + 次级 / 弱化透明度 t2 / t3，均按各自玻璃底色单独调过对比度。
-PALETTES = {
-    "dark": {
-        "dark": True, "text": (255, 255, 255), "t2": 0.66, "t3": 0.45,
-        "tint": (30, 34, 68, 150), "tint2": (46, 32, 82, 165),
-        "card": (255, 255, 255, 32), "hover": (255, 255, 255, 52),
-        "pill": (167, 139, 250, 222), "pill_fg": "#141426",
-        "track": (255, 255, 255, 44), "fill": "#a78bfa",
-        "on": "#3b82f6", "up": "#ff5a52", "down": "#35c98e",
-        "rim1": (255, 255, 255, 96), "rim2": (165, 180, 255, 46), "outline": (255, 255, 255, 30),
-        "menu": ("rgba(36,36,40,240)", "white", "rgba(255,255,255,40)"),
-        "glass": ((14, 18, 42, 172), (124, 92, 255, 44), (255, 255, 255, 40), (150, 140, 255, 72)),
-    },
-    # 浅色：玻璃底做得更"实"（不透出身后的深色），文字更深，保证股票 / 天气等小字可读
-    "light": {
-        "dark": False, "text": (16, 18, 24), "t2": 0.74, "t3": 0.56,
-        "tint": (238, 240, 245, 205), "card": (255, 255, 255, 150), "hover": (0, 0, 0, 14),
-        "pill": (255, 255, 255, 250), "track": (0, 0, 0, 30), "fill": (255, 255, 255, 255),
-        "on": "#2f6fe0", "up": "#d42c25", "down": "#08875a",
-        "rim1": (255, 255, 255, 200), "rim2": (255, 255, 255, 60), "outline": (0, 0, 0, 40),
-        "menu": ("rgba(248,248,250,245)", "#14161c", "rgba(0,0,0,18)"),
-        "glass": ((238, 242, 252, 186), (104, 150, 255, 36), (255, 255, 255, 112), (138, 164, 230, 95)),
-    },
-    # 胭脂撞色：墨黑玻璃 + 胭脂粉 FF7CA2 强调色，正文白色
-    "rouge": {
-        "dark": True, "text": (255, 255, 255), "t2": 0.70, "t3": 0.50,
-        "tint": (0, 0, 0, 205), "card": (255, 255, 255, 24), "hover": (255, 255, 255, 34),
-        "pill": (255, 124, 162, 235), "pill_fg": "#000000", "track": (255, 255, 255, 36), "fill": "#FF7CA2",
-        "on": "#FF7CA2", "on_fg": "#000000", "up": "#FF7CA2", "down": "#5fe0b0",
-        "rim1": (255, 124, 162, 170), "rim2": (255, 124, 162, 40), "outline": (0, 0, 0, 140),
-        "menu": ("rgba(8,8,10,245)", "white", "rgba(255,124,162,90)"),
-        "glass": ((18, 8, 14, 182), (255, 124, 162, 44), (255, 208, 222, 36), (255, 124, 162, 86)),
-    },
-    # 晴空渐变：晴空亮蓝 32ABFD → 柔白浅杏 F7EFE1，正文深海军蓝（两端对比度都足够）
-    "sky": {
-        "dark": False, "text": (12, 32, 56), "t2": 0.78, "t3": 0.60,
-        "tint": (50, 171, 253, 215), "tint2": (247, 239, 225, 230),
-        "card": (255, 255, 255, 105), "hover": (255, 255, 255, 120),
-        "pill": (255, 255, 255, 190), "track": (12, 32, 56, 34), "fill": (255, 255, 255, 250),
-        "on": "#1667c9", "up": "#d42c25", "down": "#06805a",
-        "rim1": (255, 255, 255, 210), "rim2": (255, 255, 255, 70), "outline": (12, 32, 56, 60),
-        "menu": ("rgba(247,239,225,248)", "#0c2038", "rgba(50,171,253,70)"),
-        "glass": ((224, 242, 255, 184), (50, 171, 253, 40), (255, 255, 255, 122), (62, 150, 232, 115)),
-    },
+# 岛屿色谱。依次为标识、名称、深色、迎光面、背光面、主色、环境光、前景色。
+# 颜色全部随源码和安装包提供；切换、导入和预览无需本地的第三方主题文件。
+_COLLECTION = (
+    ("harbor", "月港", True,  "#163147", "#0C162A", "#78E3D0", "#6D9CFF", "#F1FAFF"),
+    ("mist",   "晨雾", False, "#F7FBFF", "#D4E6F1", "#165EAB", "#7FADEF", "#102A44"),
+    ("slate",  "墨岩", True,  "#27282C", "#0D0E11", "#F0EEE8", "#AAB4BE", "#F8F8F6"),
+    ("tide",   "深海", True,  "#182E68", "#0B143E", "#75D7FF", "#557BFE", "#F2F7FF"),
+    ("glacier","冰川", False, "#EAFDFF", "#B4DCF6", "#064B8E", "#4FCFD6", "#0C2740"),
+    ("fern",   "苔原", True,  "#203D32", "#0C211E", "#C4EC86", "#50AC90", "#F2FBED"),
+    ("jade",   "青瓷", False, "#EEFBF3", "#B9E3D4", "#006451", "#74CBB2", "#0A342E"),
+    ("dusk",   "余晖", True,  "#482B29", "#221824", "#FFC183", "#E67D61", "#FFF5E9"),
+    ("sand",   "沙洲", False, "#FFF9EA", "#F2D9B7", "#914218", "#F6AA63", "#392316"),
+    ("plum",   "晚樱", True,  "#48223A", "#261528", "#FFABCA", "#DB7195", "#FFF1F7"),
+    ("iris",   "紫藤", False, "#FAF7FF", "#DBD1F8", "#5C3B9E", "#BB8CF1", "#271841"),
+)
+
+
+def _palette(dark, lit, shade, accent, glow, ink):
+    def rgb(value):
+        return QtGui.QColor(value).getRgb()[:3]
+
+    front, rear, text, light = map(rgb, (lit, shade, ink, glow))
+    edge = (255, 255, 255) if dark else text
+    popup = rear if dark else front
+    return {
+        "dark": dark, "text": text, "t2": 0.84, "t3": 0.71,
+        "tint": (*front, 198 if dark else 224), "tint2": (*rear, 213 if dark else 218),
+        "on": accent, "glow": glow, "pill": (*rgb(accent), 255), "fill": accent,
+        "track": (*edge, 37), "card": (255, 255, 255, 24 if dark else 128),
+        "hover": (*edge, 36 if dark else 22), "outline": (*edge, 28),
+        "rim1": (255, 255, 255, 84 if dark else 170), "rim2": (*light, 58),
+        "up": "#FF9691" if dark else "#AE1D30", "down": "#6EE8BB" if dark else "#006646",
+        "menu": (f"rgba({popup[0]},{popup[1]},{popup[2]},248)", ink,
+                 f"rgba({edge[0]},{edge[1]},{edge[2]},30)"),
+        "glass": ((*rear, 78) if dark else (255, 255, 255, 136),
+                  (*light, 14), (255, 255, 255, 18 if dark else 52), (*edge, 36)),
+    }
+
+
+PALETTES = {key: _palette(*colors) for key, name, *colors in _COLLECTION}
+THEME_NAMES = [("auto", "随光自动")] + [(row[0], row[1]) for row in _COLLECTION]
+_LEGACY = {
+    "dark": "harbor", "light": "mist", "sky": "glacier", "rouge": "plum",
+    "brim-dark": "slate", "brim-light": "mist", "brim-dracula": "harbor",
+    "brim-github-dark": "slate", "brim-github-light": "mist",
+    "brim-night-owl": "tide", "brim-one-dark-pro": "fern",
 }
 
-THEME_NAMES = [("auto", "跟随背景自动"), ("light", "浅色毛玻璃"), ("dark", "深色毛玻璃"),
-               ("rouge", "胭脂撞色"), ("sky", "晴空渐变")]
+
+def resolve_mode(name):
+    name = _LEGACY.get(name, name)
+    return name if name in PALETTES else "auto"
+
+
+custom = {}
 
 
 class Theme(QtCore.QObject):
@@ -154,10 +195,10 @@ class Theme(QtCore.QObject):
 
     def __init__(self, mode: str = "auto"):
         super().__init__()
-        self.mode = mode
+        self.mode = resolve_mode(mode)
         self._lum = 0.5
         self.pal_name = None
-        self._apply(mode if mode in PALETTES else "dark")
+        self._apply(self.mode if self.mode in PALETTES else "harbor")
 
     # --- 自动切换（带滞回，避免在中间亮度来回跳） ---
     def feed_luminance(self, lum: float):
@@ -183,22 +224,39 @@ class Theme(QtCore.QObject):
             if now - self._flip_since < 3.0:
                 return
         self._flip_since = None
-        self._apply("dark" if want else "light")
+        self._apply("harbor" if want else "mist")
 
     def set_mode(self, mode: str):
-        self.mode = mode
-        pal = mode if mode in PALETTES else ("dark" if self.dark else "light")
+        self.mode = resolve_mode(mode)
+        self._flip_since = None
+        pal = self.mode if self.mode in PALETTES else ("mist" if self._lum > 0.64 else "harbor")
         self._apply(pal)
 
     def _apply(self, pal: str):
         changed = pal != getattr(self, "pal_name", None)
+        if changed:
+            _ui_font_cached.cache_clear()
+            ui_metrics.cache_clear()
         self.pal_name = pal
         self.pal = PALETTES[pal]
         self.dark = self.pal["dark"]
+        # 区分着色面与其上的文字。部分浅色强调色不能直接作为前景。
+        self._accent_ink = readable_accent(self.accent, self.tint())
+        self._on_ink = contrasting_ink(self.accent)
+        self._pill_ink = contrasting_ink(self.active_pill())
         if changed:
             self.changed.emit()
 
     # --- 颜色（按当前主题的色板） ---
+    def studio(self, key, default):
+        return custom.get(key, default) if self.pal_name == 'atelier' else default
+
+    def detail(self, key, default):
+        if self.pal_name != 'atelier' or key not in custom:return default
+        color = readable_accent(QtGui.QColor(custom[key]), self.tint())
+        color.setAlpha(default.alpha())
+        return color
+
     def _c(self, key: str, a: float = 1.0) -> QtGui.QColor:
         c = QtGui.QColor(*self.pal[key]) if isinstance(self.pal[key], tuple) else QtGui.QColor(self.pal[key])
         c.setAlphaF(max(0.0, min(1.0, c.alphaF() * a)))
@@ -221,9 +279,19 @@ class Theme(QtCore.QObject):
         g2 = self.pal.get("tint2")
         if not g2:
             return QtGui.QBrush(self.tint())
-        g = QtGui.QLinearGradient(rect.left(), rect.top(), rect.right() * 0.25 + rect.left() * 0.75, rect.bottom())
+        g = QtGui.QLinearGradient(rect.left(), rect.top(), rect.right() * 0.68 + rect.left() * 0.32, rect.bottom())
         g.setColorAt(0, self._c("tint"))
         g.setColorAt(1, QtGui.QColor(*g2))
+        return QtGui.QBrush(g)
+
+    def ambient_brush(self, rect):
+        glow = self._c("glow")
+        glow.setAlpha(29 if self.dark else 38)
+        fade = QtGui.QColor(glow)
+        fade.setAlpha(0)
+        g = QtGui.QRadialGradient(rect.right() - 0.1 * rect.width(), rect.top(), max(rect.width() * 0.7, 1.0))
+        g.setColorAt(0, glow)
+        g.setColorAt(1, fade)
         return QtGui.QBrush(g)
 
     def card(self, a: float = 1.0) -> QtGui.QColor:
@@ -238,12 +306,38 @@ class Theme(QtCore.QObject):
 
     def pill_text(self, a: float = 1.0) -> QtGui.QColor:
         """当前项（亮色底块）上的文字颜色。"""
-        fg = self.pal.get("pill_fg")
-        if not fg:
-            return self.text(a)
-        c = QtGui.QColor(fg)
+        c = QtGui.QColor(self._pill_ink)
         c.setAlphaF(max(0.0, min(1.0, a)))
         return c
+
+    def accent_text(self):
+        return QtGui.QColor(self._accent_ink)
+
+    def stroke(self, strong=False):
+        return self.text(0.24 if strong else 0.12)
+
+    def status(self, kind):
+        return QtGui.QColor({
+            "success": ("#73E6BC", "#056744"), "error": ("#FF979D", "#A51632"),
+            "warning": ("#FFCE78", "#824800"), "info": ("#87D9FF", "#075888"),
+        }[kind][0 if self.dark else 1])
+
+    def readability_veil(self, opacity):
+        # 低透明度叠在相反明度的桌面时，为文字补一层轻薄衬底，保留用户的透明度差异。
+        contrast_risk = self._lum if self.dark else 1.0 - self._lum
+        strength = max(0.0, min(1.0, (contrast_risk - 0.16) / 0.60))
+        veil = QtGui.QColor("#090D1B" if self.dark else "#FAFCFF")
+        veil.setAlphaF(strength * (0.18 + (1 - opacity) * 0.54))
+        return veil
+
+    def dialog_style(self):
+        surface, fg, selected = self.menu_qss()
+        return (f"QDialog,QMessageBox{{background:{surface};color:{fg}}}"
+                f"QLabel{{background:transparent;color:{fg};font-size:13px}}"
+                f"QPushButton{{color:{fg};background:{self.qss_color(self.card())};"
+                f"border:1px solid {self.qss_color(self.stroke(True))};border-radius:9px;padding:6px 16px}}"
+                f"QPushButton:hover{{background:{selected}}}"
+                f"QPushButton:focus{{border-color:{self.accent_text().name()}}}")
 
     def track(self) -> QtGui.QColor:
         return self._c("track")
@@ -260,7 +354,7 @@ class Theme(QtCore.QObject):
         return self._c("on")
 
     def on_fg(self, a: float = 1.0) -> QtGui.QColor:
-        c = QtGui.QColor(self.pal.get("on_fg", "#ffffff"))
+        c = QtGui.QColor(self._on_ink)
         c.setAlphaF(a)
         return c
 
@@ -299,123 +393,5 @@ KIND_COLORS = {
     "other": QtGui.QColor("#8e8e93"),
 }
 
-
-def _load_brim_themes():
-    """加载随应用附带的 BrimDeck 风格面板主题（Apache-2.0，见 data/brim-themes）。"""
-    import json
-    import os
-    import re
-    from pathlib import Path
-
-    folder = Path(__file__).resolve().parents[2] / "data" / "brim-themes"
-    if not folder.is_dir():
-        return
-
-    def _hex_rgb(s):
-        s = str(s or "#FFFFFF").lstrip("#")
-        if len(s) == 8:
-            s = s[2:]
-        try:
-            return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
-        except Exception:
-            return 255, 255, 255
-
-    def _rgba(s):
-        s = str(s or "#FFFFFF").lstrip("#")
-        if len(s) == 8:
-            try:
-                return (int(s[2:4], 16), int(s[4:6], 16), int(s[6:8], 16), int(s[0:2], 16))
-            except Exception:
-                pass
-        return _hex_rgb(s) + (255,)
-
-    for fn in sorted(folder.glob("*.json")):
-        try:
-            txt = fn.read_text(encoding="utf-8")
-            txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
-            # 只去掉整行注释，避免把字符串里的 https:// 误当注释截断
-            txt = re.sub(r"(?m)^\s*//[^\n]*$", "", txt)
-            txt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", txt)
-            txt = re.sub(r",\s*([}\]])", r"\1", txt)
-            d = json.loads(txt, strict=False)
-            c = d.get("colors") or {}
-            tid = "brim-" + str(d.get("id") or fn.stem)
-            if tid in PALETTES:
-                continue
-            surface = _rgba(c.get("surface", "#000000"))
-            lum = (0.2126 * surface[0] + 0.7152 * surface[1] + 0.0722 * surface[2]) / 255.0
-            dark = lum < 0.5
-            text = _hex_rgb(c.get("textPrimary", "#FFFFFF" if dark else "#101218"))
-            sec = _rgba(c.get("textSecondary", "#9EFFFFFF" if dark else "#B0000000"))
-            ter = _rgba(c.get("textTertiary", "#8CFFFFFF" if dark else "#8C000000"))
-            accent = _hex_rgb(c.get("accent", "#0A84FF"))
-            accent_css = "#%02X%02X%02X" % accent
-            track = _rgba(c.get("track", "#32FFFFFF"))
-            fill = _rgba(c.get("fill", "#12FFFFFF"))
-            hover = _rgba(c.get("hover", "#18FFFFFF"))
-            outline = _rgba(c.get("outline", "#24FFFFFF"))
-            rim = _rgba(c.get("rim", "#12FFFFFF"))
-            popup = _hex_rgb(c.get("popup", "#1A1A1D" if dark else "#F5F5F7"))
-            PALETTES[tid] = {
-                "dark": dark, "text": text,
-                "t2": max(0.35, sec[3] / 255.0), "t3": max(0.28, ter[3] / 255.0),
-                "tint": (surface[0], surface[1], surface[2], 225 if dark else 215),
-                "card": fill, "hover": hover, "pill": accent + (225,),
-                "track": track, "fill": accent_css, "on": accent_css,
-                "on_fg": c.get("onAccent", "#FFFFFF" if not dark else "#000000"),
-                "up": "#" + str(c.get("danger", "#FF5A52")).lstrip("#")[-6:],
-                "down": "#" + str(c.get("success", "#30D158")).lstrip("#")[-6:],
-                "rim1": rim, "rim2": outline, "outline": outline,
-                "menu": (f"rgba({popup[0]},{popup[1]},{popup[2]},242)",
-                         "#" + "".join(f"{x:02x}" for x in text),
-                         f"rgba({accent[0]},{accent[1]},{accent[2]},110)"),
-            }
-            THEME_NAMES.append((tid, "Brim · " + str(d.get("name") or d.get("id") or fn.stem)))
-        except Exception:
-            continue
-
-
-_load_brim_themes()
-
-# Dracula Neon：保留 Dracula 暗底，增加青/粉/橙功能色与表面渐变。
-PALETTES["brim-dracula"] = {
-    "dark": True,
-    "text": (248, 248, 242), "t2": 0.74, "t3": 0.52,
-    "tint": (30, 32, 66, 155), "tint2": (56, 34, 96, 170),
-    "card": (255, 255, 255, 30), "hover": (255, 255, 255, 50),
-    "pill": (189, 147, 249, 226), "pill_fg": "#171322",
-    "track": (255, 255, 255, 48), "fill": "#BD93F9",
-    "on": "#BD93F9", "on_fg": "#171322",
-    "up": "#FF5555", "down": "#50FA7B",
-    "rim1": (205, 188, 255, 160), "rim2": (139, 233, 253, 90),
-    "outline": (255, 255, 255, 44),
-    "menu": ("rgba(26,27,38,236)", "#F8F8F2", "rgba(189,147,249,120)"),
-    # Dracula Neon 语义色
-    "cyan": "#8BE9FD", "pink": "#FF79C6", "orange": "#FFB86C",
-    "yellow": "#F1FA8C", "green": "#50FA7B", "red": "#FF5555",
-    "purple": "#BD93F9", "secondary": "#BFC4DC", "muted": "#7E84A3",
-    "glass": ((21, 19, 48, 176), (189, 147, 249, 42), (206, 238, 255, 40), (189, 147, 249, 86)),
-}
-for _i, (_tid, _lbl) in enumerate(THEME_NAMES):
-    if _tid == "brim-dracula":
-        THEME_NAMES[_i] = (_tid, "Brim · Dracula Neon")
-
-# 所有 BrimDeck 主题也由各自的 surface + accent 推导专属玻璃配色。
-for _tid, _pal in PALETTES.items():
-    if "glass" in _pal:
-        continue
-    _t = _pal.get("tint", (30, 34, 68, 150))
-    _acc = QtGui.QColor(_pal.get("on", "#a78bfa"))
-    if _pal.get("dark"):
-        _base = (int(_t[0] * 0.55), int(_t[1] * 0.55), int(_t[2] * 0.65), 172)
-        _sheen = (255, 255, 255, 42)
-        _ba = 86
-    else:
-        _base = (int(_t[0] * 0.30 + 255 * 0.70), int(_t[1] * 0.30 + 255 * 0.70),
-                 int(_t[2] * 0.30 + 255 * 0.70), 184)
-        _sheen = (255, 255, 255, 118)
-        _ba = 128
-    _pal["glass"] = (_base, (_acc.red(), _acc.green(), _acc.blue(), 42), _sheen,
-                     (_acc.red(), _acc.green(), _acc.blue(), _ba))
 
 theme = Theme()

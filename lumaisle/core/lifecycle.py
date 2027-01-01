@@ -69,6 +69,18 @@ class ServiceManager(QtCore.QObject):
         self._started = False
         self._emit()
 
+    def set_enabled(self, name, enabled):
+        entry=self._entries[name]
+        if enabled:
+            if entry['status']=='stopped':
+                self.start([name])
+                if self._paused and not entry['essential']:self._pause_service(entry)
+            return
+        if entry['status']=='stopped':return
+        entry['service'].stop()
+        entry.update(status='stopped',paused=False,started_at=None,timers=[])
+        self._emit()
+
     def _pause_service(self, entry: dict):
         svc = entry["service"]
         if entry.get("paused"):
@@ -126,6 +138,19 @@ class ServiceManager(QtCore.QObject):
             if entry.get("paused"):
                 self._resume_service(entry)
         self._emit()
+
+    def set_compact_demand(self, names):
+        """仅唤醒收起态真正会用到的数据源；全屏隐藏仍暂停它们。"""
+        if not self._paused:
+            return
+        for key in ('weather', 'perf', 'devices'):
+            entry = self._entries.get(key)
+            if not entry or entry['status'] not in ('running','degraded'):
+                continue
+            if key in names and self._pause_reason != 'fullscreen':
+                self._resume_service(entry)
+            else:
+                self._pause_service(entry)
 
     def set_context(self, expanded: bool, hidden: bool = False):
         if hidden:

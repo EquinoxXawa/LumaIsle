@@ -34,7 +34,7 @@ Name: "{group}\Uninstall LumaIsle"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\LumaIsle"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-B ""{app}\run.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\brand\lumaisle.ico"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LumaIsle"; ValueData: """{app}\runtime\pythonw.exe"" -B ""{app}\run.pyw"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LumaIsle"; ValueData: """{app}\runtime\pythonw.exe"" -B ""{app}\run.pyw"""; Tasks: autostart
 
 [Run]
 Filename: "{app}\runtime\pythonw.exe"; Parameters: "-B ""{app}\run.pyw"""; WorkingDir: "{app}"; Description: "Start LumaIsle"; Flags: postinstall nowait skipifsilent
@@ -43,6 +43,31 @@ Filename: "{app}\runtime\pythonw.exe"; Parameters: "-B ""{app}\run.pyw"""; Worki
 #include CleanupRules
 
 [Code]
+// Progress is advisory. Setup's exit code and installed files decide success.
+var
+  ProgressWindow, PreviousProgress: Integer;
+
+function PostProgress(Window, Msg, Value, Extra: Integer): Boolean;
+  external 'PostMessageW@user32.dll stdcall';
+
+procedure InitializeWizard();
+begin
+  ProgressWindow := StrToIntDef(GetEnv('LUMAISLE_PROGRESS_HWND'), 0);
+  PreviousProgress := -1;
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+var
+  Current: Integer;
+begin
+  if (ProgressWindow = 0) or (MaxProgress <= 0) then exit;
+  Current := Round(1000.0 * CurProgress / MaxProgress);
+  if Current <> PreviousProgress then begin
+    PreviousProgress := Current;
+    PostProgress(ProgressWindow, $85A1, Current, 0);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RunKey, Command, Expected: String;

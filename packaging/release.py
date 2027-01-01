@@ -14,7 +14,7 @@ The script:
   5. names the single installer asset LumaIsle-<version>-windows-x64.exe,
      and writes a matching LumaIsle-<version>-SHA256SUMS.txt checksum file,
   6. commits + pushes main, creates/pushes tag vX.Y.Z,
-  7. creates a public GitHub Release and uploads that custom installer + checksum file.
+  7. creates a public GitHub Release and uploads only the signed-policy custom installer.
 
 Credentials come from `git credential fill` for github.com; no token is stored.
 """
@@ -40,12 +40,12 @@ PACKAGING = ROOT / "packaging"
 DIST = ROOT / "dist"
 OWNER = "EquinoxXawa"
 REPO = "LumaIsle"
-INNO = Path(r"C:\Users\sunsh\AppData\Local\Programs\Inno Setup 6\ISCC.exe")
-PY312 = Path(r"C:\Users\sunsh\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python.exe")
-VENV_PY = ROOT / ".venv" / "Scripts" / "python.exe"
-GIT_CANDIDATES = [
-    Path(r"C:\Users\sunsh\AppData\Local\GitHubDesktop\app-3.6.5\resources\app\git\cmd\git.exe"),
-]
+INNO = Path(os.environ.get('LUMA_ISCC',shutil.which('ISCC') or str(Path(os.environ.get('LOCALAPPDATA',''))/'Programs/Inno Setup 6/ISCC.exe')))
+PY312 = Path(os.environ.get('LUMA_PY312',''))
+if not PY312.is_file():
+    PY312 = next((Path(os.environ.get('APPDATA',''))/'uv/python').glob('cpython-3.12*-windows-x86_64-none/python.exe'),Path('python312.exe'))
+VENV_PY = ROOT / '.venv' / 'Scripts' / 'python.exe'
+GIT_CANDIDATES = list((Path(os.environ.get('LOCALAPPDATA',''))/'GitHubDesktop').glob('app-*/resources/app/git/cmd/git.exe'))
 RELEASE_BODY = """## 较上一版本 {previous} 更新了什么
 
 {changes}
@@ -56,9 +56,9 @@ RELEASE_BODY = """## 较上一版本 {previous} 更新了什么
 ### 安装说明
 1. 下载并运行 `LumaIsle-{version}-windows-x64.exe`。
 2. 选择安装目录与是否开机自启。
-3. 安装完成后 LumaIsle 将自动启动并常驻屏幕顶部。
+3. 安装完成后点「开启光屿」，也可以在安装选项中选择完成后自动打开。
 
-> 本版本为社区开源项目，源码见仓库。软件未签名，首次运行如遇 SmartScreen 提示请确认文件来源后选择“仍要运行”。
+> 本版本为社区开源项目，源码见仓库。安装包未使用 Windows Authenticode 签名。请从本仓库下载并核对 SHA-256；更新策略签名与 Windows 代码签名不同。
 """
 
 
@@ -152,6 +152,13 @@ def build_release_body(version: str, previous_version: str | None) -> str:
         previous=previous,
         changes=_release_changes(previous_version),
     )
+    notes = ROOT / 'docs' / 'releases' / f'{version}.md'
+    if notes.is_file():
+        if version == '2.0.0' and previous_version != '1.6.0':
+            raise SystemExit('2.0.0 的对比基线必须为 v1.6.0，请核对远端版本。')
+        git(['rev-parse', '--verify', f'{previous}^{{commit}}'])
+        body = notes.read_text(encoding='utf-8').strip() + '\n\n' + body.replace(
+            '## 较上一版本 ' + previous + ' 更新了什么', '## 自 ' + previous + ' 以来的提交记录')
     if version == "1.5.0":
         body = body.replace(
             "## 较上一版本",
@@ -162,12 +169,7 @@ def build_release_body(version: str, previous_version: str | None) -> str:
             "## 较上一版本",
             1,
         )
-    return body + (
-        "\n\n### 下载校验\n"
-        f"- 安装包：`LumaIsle-{version}-windows-x64.exe`\n"
-        f"- 校验文件：`LumaIsle-{version}-SHA256SUMS.txt`（包含安装包的 SHA-256）\n"
-        "- 校验示例（PowerShell）：`Get-FileHash .\\LumaIsle-<版本>-windows-x64.exe -Algorithm SHA256`"
-    )
+    return body
 
 
 def get_token() -> str:
@@ -206,11 +208,18 @@ def api(method: str, path: str, token: str, payload: dict | None = None, timeout
 
 
 def latest_version(token: str) -> tuple[str, int, int, int] | None:
-    releases = api("GET", f"/repos/{OWNER}/{REPO}/releases?per_page=10", token)
+    for attempt in range(4):
+        try:
+            releases = api("GET", f"/repos/{OWNER}/{REPO}/releases?per_page=30", token)
+            break
+        except (OSError, RuntimeError):
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
     versions = []
     for rel in releases if isinstance(releases, list) else []:
         m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", rel.get("tag_name", ""))
-        if m and not rel.get("draft"):
+        if m and not rel.get("draft") and not rel.get("prerelease"):
             versions.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
     if not versions:
         return None
@@ -285,6 +294,8 @@ def build_installers(version: str) -> tuple[Path, Path]:
          "--add-binary", f"{standard};payload",
          "--add-data", f"{ROOT / 'assets/brand/lumaisle.ico'};assets/brand",
          "--add-data", f"{ROOT / 'assets/brand/lumaisle_256.png'};assets/brand",
+         "--add-data", f"{ROOT / 'assets/brand/sunrise.png'};assets/brand",
+         "--add-data", f"{DIST / 'payload-bytes.txt'};payload",
          "--distpath", str(DIST), "--workpath", str(ROOT / "build/pyinstaller-shell"),
          "--specpath", str(ROOT / "build"), str(PACKAGING / "lumaisle_installer_gui.py")],
         env=env, timeout=900)
@@ -353,7 +364,20 @@ def main() -> int:
     parser.add_argument("--version", help="Explicit semantic version, e.g. 1.3.0")
     parser.add_argument("--skip-build", action="store_true", help="Use existing dist assets")
     parser.add_argument("--skip-push", action="store_true", help="Do not git commit/push/tag")
+    scope=parser.add_mutually_exclusive_group()
+    scope.add_argument('--minimum-supported', default='0.0.0', help='仅低于该版本的安装版需要强制升级')
+    scope.add_argument('--force-update',action='store_true',help='所有低于本次目标版本的安装版均强制更新')
+    parser.add_argument('--require-reason', default='', help='向受影响的用户说明升级原因')
     args = parser.parse_args()
+    from publisher_key import signer
+    from lumaisle.core.update_policy import policy_fields, encode, checksum as file_checksum
+    if git(['status','--porcelain']).stdout.strip():
+        raise SystemExit('请先审查并提交产品改动，发布脚本只提交版本文件。')
+    if git(['branch','--show-current']).stdout.strip()!='main':raise SystemExit('仅允许从 main 发布')
+    if git(['ls-files','--','lumaisle/core/publisher.py']).stdout.strip()!='lumaisle/core/publisher.py':
+        raise SystemExit('发布公钥未提交。')
+    if args.force_update and not args.version:raise SystemExit('强制更新需明确指定 --version')
+    sign = signer()
     token = get_token()
     latest = latest_version(token)
     previous_version = latest[0] if latest else None
@@ -369,6 +393,10 @@ def main() -> int:
     # 允许 1.5.1.fix / 1.5.1-rc1 这类修复/预发布后缀，同时保持标准三段版本可用
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:[.\-+][0-9A-Za-z][0-9A-Za-z.\-+]*)?", version):
         raise SystemExit(f"invalid version: {version}")
+    if args.force_update:args.minimum_supported=version
+    policy_fields(version,args.minimum_supported,'0'*64,1,args.require_reason)
+    if latest and tuple(map(int,version.split('.')))<=tuple(latest[1:]):
+        raise SystemExit('拒绝覆盖已发布版本，请递增版本号。')
     body = build_release_body(version, previous_version)
     print(f"[release] latest={latest[0] if latest else None} -> target={version}", flush=True)
     changed = update_version_files(version)
@@ -379,45 +407,70 @@ def main() -> int:
         standard, custom = build_installers(version)
     if not custom.exists():
         raise FileNotFoundError(custom)
+    digest = file_checksum(custom)
+    policy = policy_fields(version, args.minimum_supported,digest,custom.stat().st_size,args.require_reason)
+    if args.minimum_supported!='0.0.0':
+        body += f'\n\n最低支持版本：v{args.minimum_supported}。{args.require_reason}'
     checksum = write_checksum_file(version, custom)
+    # Keep one executable asset. The tag also contains the plain sha256sum manifest.
+    manifest = Path('docs') / 'checksums' / checksum.name
+    if not args.skip_push:
+        target = ROOT / manifest
+        target.parent.mkdir(exist_ok=True)
+        if target.exists() and target.read_bytes() != checksum.read_bytes():
+            raise SystemExit('同名校验文件与本次安装包不符，拒绝覆盖。')
+        target.write_bytes(checksum.read_bytes())
+    body += f'\n\n## 安装包完整性校验\n\n`{custom.name}` · {custom.stat().st_size:,} 字节\n\nSHA-256：`{digest}`\n\n'
+    if not args.skip_push or git(['cat-file','-e',f'v{version}:{manifest.as_posix()}'],check=False).returncode == 0:
+        body += f'[下载 SHA-256 校验文件](https://raw.githubusercontent.com/{OWNER}/{REPO}/v{version}/{manifest.as_posix()}) · '
+    body += f'在安装包所在目录用 PowerShell 核对：\n\n```powershell\n(Get-FileHash .\\{custom.name} -Algorithm SHA256).Hash\n```\n\n'
+    body += encode(policy,sign)
+    (DIST / f'release-v{version}.md').write_text(body,encoding='utf-8',newline='\n')
     print(f"[assets] {custom.name} {custom.stat().st_size} bytes + {checksum.name}", flush=True)
     if not args.skip_push:
-        git(["add", "-A"])
+        git(["add", "--", "lumaisle/core/version.py", "packaging/build_installer.py", "packaging/lumaisle_installer_gui.py", "README.md", manifest.as_posix()])
         staged = git(["diff", "--cached", "--quiet"], check=False).returncode != 0
         if staged:
-            git(["commit", "-m", f"发布 v{version}"])
+            git(["commit", "-m", f"发布 v{version} 正式版并记录安装包 SHA-256 校验值"])
         retry_git(["push", "origin", "main"])
-        # Create the tag, or move it if it exists at an older commit.
+        # 只允许发布当前提交，不移动已经存在的标签。
         tag_commit = git(["rev-parse", "-q", "--verify", f"refs/tags/v{version}^{{commit}}"], check=False)
         head = git(["rev-parse", "HEAD"]).stdout.strip()
         if tag_commit.returncode != 0:
-            git(["tag", "-a", f"v{version}", "-m", f"LumaIsle v{version}"])
+            git(["tag", "-a", f"v{version}", "-m", f"发布光屿 v{version} 正式版"])
             retry_git(["push", "origin", f"v{version}"])
         elif tag_commit.stdout.strip() != head:
-            git(["tag", "-f", "-a", f"v{version}", "-m", f"LumaIsle v{version}"])
-            retry_git(["push", "--force", "origin", f"v{version}"])
+            raise SystemExit('同名标签指向其他提交，已停止发布。')
         else:
             retry_git(["push", "origin", f"v{version}"])
     # create release with draft=True first so assets can attach before public visibility
     existing = None
     try:
         existing = api("GET", f"/repos/{OWNER}/{REPO}/releases/tags/v{version}", token)
-    except Exception:
-        existing = None
+    except RuntimeError as exc:
+        if ' -> 404:' not in str(exc):
+            raise
     if existing:
         release = existing
+        if not release.get('draft') or release.get('assets'):
+            raise SystemExit('已有同名版本或资产，请人工检查后重试。')
         if release.get("body") != body:
             release = api("PATCH", f"/repos/{OWNER}/{REPO}/releases/{release['id']}", token, {"body": body})
     else:
         release = api("POST", f"/repos/{OWNER}/{REPO}/releases", token, {
             "tag_name": f"v{version}",
             "target_commitish": "main",
-            "name": f"LumaIsle v{version}",
+            "name": ("光屿 2.0.0 正式发布｜岛身编排、歌词与任务共显、全新安装体验" if version == "2.0.0" else f"光屿 LumaIsle v{version} 正式版"),
             "body": body,
             "draft": True,
             "prerelease": False,
         })
-    copy_installers_release(version, release, token, [custom, checksum])
+    copy_installers_release(version, release, token, [custom])
+    draft=api('GET',f"/repos/{OWNER}/{REPO}/releases/{release['id']}",token)
+    assets=draft.get('assets') or []
+    if (len(assets)!=1 or assets[0].get('name')!=custom.name or assets[0].get('size')!=custom.stat().st_size
+            or assets[0].get('digest')!='sha256:'+digest or draft.get('body')!=body):
+        raise SystemExit('草稿的资产、摘要或签名正文与本地不一致，未公开。')
     # publish after upload
     if release.get("draft"):
         api("PATCH", f"/repos/{OWNER}/{REPO}/releases/{release['id']}", token, {"draft": False})

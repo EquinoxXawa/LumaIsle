@@ -1,178 +1,351 @@
-# -*- coding: utf-8 -*-
-"""灵动岛状态提醒页：新邮件、本地 Agent 任务。"""
-from __future__ import annotations
-
+"""短时信号：只在显式点击动作时跳转，背景与关闭按钮均只收起。"""
 import time
+from PySide6 import QtCore, QtGui, QtWidgets
 
-from PySide6 import QtCore, QtGui
+from ...core.config import cfg
+from ..reading import agent_copy, wrap
+from ..anim import Motion, ease_out
+from ..aurora import signal_mark
+from ..lyric_flow import alpha, pool
 
-from ..theme import G, W, icon_font, theme
-from ..widgets import Label, vbox
+from ...services.privacy import friendly_app
+from ..horizon import Heading
+from ..theme import G, W, theme, ui_font, ui_metrics, icon_font
+from ..widgets import Card, IconButton, Label, PillButton, hbox, vbox
 from .base import Page
 
 
+Qt = QtCore.Qt
+Rect = QtCore.QRectF
+
+
+def _duration(seconds):
+    minutes, seconds = divmod(max(0, int(seconds)), 60)
+    if minutes >= 60:
+        return f'{minutes//60} 小时 {minutes%60} 分'
+    return f'{minutes} 分 {seconds} 秒' if minutes else f'{seconds} 秒'
+
+
+class SignalBody(QtWidgets.QWidget):
+    """仅可见时刷新。用相同的状态色和图标表达结果或权限活动。"""
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.titles, self.paragraph = [], ()
+        self.row_height = 62
+        self.layout_width = 580
+        self.cue = None
+        self.result = ''
+        self.tone = 'info'
+        self.started = 0.
+        self.timer = QtCore.QTimer(self, interval=25, timeout=self._tick)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def animated(self):
+        return (not Motion.reduced and cfg.get('effects.enabled', True) and cfg.get('effects.alerts', True)
+                and cfg.get('effects.level', 2) != 0)
+
+    def present(self, tone, rows, result='', event=None):
+        self.cue = event
+        self.tone, self.rows, self.result = tone, rows, result
+        self.measure(self.layout_width)
+        self.setAccessibleName('；'.join([f'{title}，{detail}' for _, title, detail, _ in rows] + [result]))
+        self.started = time.monotonic()
+        self._tick()
+
+    def measure(self, width):
+        self.layout_width = max(120, width)
+        self.title_size = 15 if width < 420 else 16
+        self.titles = [wrap(title, width-82, 4, self.title_size, W.DemiBold) for _,title,_,_ in self.rows]
+        self.row_height = 62+22*max((len(lines)-1 for lines in self.titles),default=0)
+        self.paragraph = wrap(self.result,width-38,64)
+        return self.row_height*len(self.rows)+(18+21*len(self.paragraph) if self.result else 0)
+
+    def showEvent(self, e):
+        self.started = time.monotonic()
+        self._tick()
+
+    def hideEvent(self, e):
+        self.timer.stop()
+
+    def _tick(self):
+        if not self.isVisible():
+            return
+        self.update()
+        if self.animated() and time.monotonic()-self.started < .72:
+            self.timer.start(25)
+        elif any(row[3] for row in self.rows):
+            self.timer.start(1000)
+        else:
+            self.timer.stop()
+
+    def paintEvent(self, e):
+        with QtGui.QPainter(self) as p:
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            r = Rect(self.rect()).adjusted(1,1,-1,-1)
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(r, 17, 17)
+            p.setClipPath(path)
+            color = theme.status(self.tone)
+            p.fillPath(path, theme.card(1.2))
+            pool(p, QtCore.QPointF(16, 0), min(265, r.width()*.78), color, .14)
+            p.strokePath(path, QtGui.QPen(alpha(color,.24), 1.4))
+            phase = min(1., (time.monotonic()-self.started)/.68) if self.animated() else 1.
+            t = ease_out(phase)
+            h = self.row_height if self.result else r.height()/max(1,len(self.rows))
+            for j, (glyph, title, detail, start) in enumerate(self.rows):
+                cy = r.y()+h*(j+.5)
+                if j:
+                    p.fillRect(Rect(16, cy-h/2, r.width()-32, 1), theme.stroke())
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(alpha(color, .135))
+                p.drawEllipse(QtCore.QPointF(33, cy), 18., 18.)
+                p.setPen(QtGui.QPen(alpha(color,.63),1.45))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawArc(Rect(15, cy-18, 36, 36), 90*16, -round(t*5760))
+                p.setFont(icon_font(17))
+                p.setPen(color)
+                if self.cue:
+                    signal_mark(p,self.cue,QtCore.QPointF(33,cy),phase,color)
+                else:
+                    if phase < 1.:
+                        pool(p,QtCore.QPointF(33,cy),12+20*phase,color,.35*(1.-phase))
+                    p.drawText(Rect(15,cy-18,36,36), Qt.AlignmentFlag.AlignCenter, glyph)
+                text_width = max(32,int(r.width()-80))
+                p.setFont(ui_font(self.title_size,W.DemiBold))
+                p.setPen(theme.text())
+                lines = self.titles[j]
+                top = cy-20-11*(len(lines)-1)
+                for n, line in enumerate(lines):
+                    p.drawText(Rect(63,top+22*n,text_width,22),Qt.AlignmentFlag.AlignVCenter,line)
+                if start:
+                    detail += '   ·   '+_duration(time.time()-start)
+                p.setFont(ui_font(11,W.Medium))
+                p.setPen(color)
+                p.drawText(Rect(63,top+22*len(lines)+1,text_width,17), Qt.AlignmentFlag.AlignVCenter,
+                           ui_metrics(11,W.Medium).elidedText(detail,Qt.TextElideMode.ElideRight,text_width))
+            if self.result:
+                p.fillRect(Rect(17,h,r.width()-34,1),theme.stroke())
+                p.setFont(ui_font(13,W.Medium))
+                p.setPen(theme.text(.94))
+                for j, line in enumerate(self.paragraph):
+                    p.drawText(Rect(18,h+8+j*21,r.width()-36,21),Qt.AlignmentFlag.AlignVCenter,line)
+
+
 class NoticePage(Page):
-    icon_glyph = ""
-    accent_hex = "#38BDF8"
-    close_method = "_close_notice"
-    height = 236
+    height = 218
+    item_key = None
+    target = ''
+    action_text = ''
+    tone = 'info'
+    rich = False
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.kicker = Label("", 12.5, W.DemiBold)
-        self.head = Label("", 20, W.Bold, wrap=True)
-        self.sub = Label("", 12, W.DemiBold, level=2, wrap=True)
-        self.line1 = Label("", 12.5, W.DemiBold, level=2, wrap=True)
-        self.line2 = Label("", 11.5, level=2, wrap=True)
-        self.foot = Label("仅作状态提醒。点击此卡片可收起。", 10.5, level=2, wrap=True)
-        self.setLayout(vbox(self.kicker, self.head, self.sub, self.line1, self.line2, self.foot,
-                            spacing=3, margins=(72, 10, 20, 9)))
-        self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
-        self._pulse_timer = QtCore.QTimer(self)
-        self._pulse_timer.setInterval(45)
-        self._pulse_timer.timeout.connect(self.update)
+        close = IconButton(G.CLOSE, 30, 12, '收起这条提醒')
+        close.clicked.connect(self.dismiss)
+        self.bar = Heading(self.title, '', close)
+        if self.rich:
+            card = self.body = SignalBody()
+        else:
+            self.head = Label('', 18, W.DemiBold)
+            self.lines = [Label('', 12, level=2, wrap=True) for _ in range(3)]
+            card = Card(radius=16)
+            card.setLayout(vbox(self.head, *self.lines, spacing=3, margins=(16, 8, 16, 8)))
+        self.action = PillButton(self.action_text, G.OPEN, height=29, primary=True)
+        self.action.clicked.connect(self.open_target)
+        self.foot = Label('', 11, level=2)
+        self.actions = hbox((self.foot, 1), self.action, spacing=6)
+        self.setLayout(vbox(self.bar, (card, 1), self.actions, spacing=7, margins=(5, 0, 5, 6)))
+        theme.changed.connect(self._style)
+        self._style()
+
+    def reading_text(self):
+        if self.rich:
+            return self.body.result or self.body.accessibleName()
+        return ' '.join(line.text() for line in self.lines if not line.isHidden())
+
+    def adapt_width(self, width):
+        if self.rich:
+            # 给滚动条留出余量，长结果由现有页面视口滚动，不裁掉末段。
+            self.height = 103+self.body.measure(width-20)
+        else:
+            self.height = 153+sum(20*len(wrap(line.text(),width-60,5,12)) for line in self.lines if not line.isHidden())
+
+    def _style(self):
+        if self.rich:
+            self.body.update()
+        else:
+            self.head.set_color(theme.status(self.tone))
+        self.bar.hint.set_color(theme.status(self.tone))
+
+    def present(self, title, subtitle, details, note):
+        self.bar.hint.setText(subtitle)
+        self.head.setText(title)
+        self.foot.setText(note)
+        for widget, text in zip(self.lines, details):
+            widget.setText(' '.join(str(text).split()))
+            widget.setVisible(bool(text))
+        for widget in [self.head, *self.lines, self.foot]:
+            widget.setToolTip(widget.text())
+        self._style()
 
     def on_show(self):
         super().on_show()
-        self._pulse_timer.start()
+        self.action.setVisible(bool(self.island and self.target in self.island.nav.keys()))
 
-    def on_hide(self):
-        super().on_hide()
-        self._pulse_timer.stop()
+    def open_target(self):
+        if self.island and self.target in self.island.nav.keys():
+            self.island.follow(self.target, self.item_key)
 
-    def _accent(self) -> QtGui.QColor:
-        color = QtGui.QColor(self.accent_hex)
-        if not theme.dark:
-            color = color.darker(140)
-        return color
+    def dismiss(self):
+        if self.island:
+            self.island._finish_notice(self.key)
 
-    def set_info(self, kicker: str, head: str, sub: str, line1: str, line2: str,
-                 foot: str, accent_hex: str = "", icon: str = ""):
-        if accent_hex:
-            self.accent_hex = accent_hex
-        if icon:
-            self.icon_glyph = icon
-        accent = self._accent()
-        self.kicker.setText(kicker)
-        self.kicker.set_color(accent)
-        self.head.setText(head)
-        self.head.set_color(accent)
-        self.sub.setText(sub)
-        self.line1.setText(line1)
-        self.line2.setText(line2)
-        self.foot.setText(foot)
-        self.update()
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.dismiss()
 
-    def paintEvent(self, e):
-        p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        r = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        path = QtGui.QPainterPath()
-        path.addRoundedRect(r, 18, 18)
-        pulse = abs(((time.monotonic() * 2.2) % 2.0) - 1.0)
-        accent = self._accent()
-        fill = QtGui.QColor(accent)
-        fill.setAlpha(int(28 + 34 * pulse))
-        border = QtGui.QColor(accent)
-        border.setAlpha(int(120 + 90 * pulse))
-        p.fillPath(path, fill)
-        p.setPen(QtGui.QPen(border, 1.8 + 1.6 * pulse))
-        p.drawPath(path)
-        p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(accent)
-        p.drawEllipse(QtCore.QPointF(37, 44), 20, 20)
-        p.setFont(icon_font(23))
-        p.setPen(QtGui.QColor("#FFFFFF"))
-        p.drawText(QtCore.QRectF(17, 24, 40, 40), QtCore.Qt.AlignmentFlag.AlignCenter,
-                   self.icon_glyph or G.MESSAGE)
-        p.end()
 
-    def mousePressEvent(self, e):
-        isl = getattr(self.ctx, "island", None)
-        if isl is not None:
-            try:
-                getattr(isl, self.close_method)()
-                return
-            except Exception:  # noqa: BLE001
-                pass
-        super().mousePressEvent(e)
+class PrivacyNoticePage(NoticePage):
+    key, glyph, title = 'privacy_notice', G.LIVE, '隐私活动'
+    target, action_text, tone = 'settings', '访问记录', 'warning'
+    rich = True
+    devices = {'mic': ('麦克风', G.LIVE, 'microphone'), 'cam': ('摄像头', '\uE722', 'webcam'),
+               'screen': ('屏幕捕获', G.MONITOR, 'graphicsCaptureProgrammatic')}
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.permissions = PillButton('系统权限', height=29)
+        self.permissions.clicked.connect(self._permissions)
+        self.actions.insertWidget(1, self.permissions)
+        self._uri = 'ms-settings:privacy'
+
+    def set_items(self, items):
+        groups = {}
+        for row in items or []:
+            key = row.get('kind') or 'other'
+            key = 'cam' if key == 'webcam' else key
+            groups.setdefault(key, []).append(row)
+        rows = []
+        for key, group in groups.items():
+            device, glyph, _ = self.devices.get(key, ('隐私设备', G.EYE, ''))
+            apps = list(dict.fromkeys(friendly_app(row.get('app')) for row in group))
+            when = group[0].get('started') if len(group) == 1 else None
+            title = f'{device}   ·   {"、".join(apps)}'
+            detail = '正在使用'
+            if when:
+                detail = time.strftime('%H:%M:%S 开始', time.localtime(when))
+            elif len(apps) > 1:
+                detail = f'{len(apps)} 个应用正在使用'
+            rows.append((glyph, title, detail, when))
+        self.tone = 'error' if 'cam' in groups or 'screen' in groups else 'warning'
+        self.bar.hint.setText(f'{len(groups)} 类设备正在使用' if rows else '使用已结束')
+        self.foot.setText('仅监测，未拦截' if rows else '设备已释放')
+        self.permissions.setVisible(bool(rows))
+        key = next(iter(groups), '')
+        suffix = self.devices.get(key, ('','',''))[2] if len(groups)==1 else ''
+        self._uri = 'ms-settings:privacy'+('-'+suffix if suffix else '')
+        self.body.present(self.tone, rows or [(G.CHECK, '设备已释放', '当前未检测到占用', None)])
+        self.set_height(103+self.body.row_height*len(self.body.rows))
+        self._style()
+
+    def _permissions(self):
+        if QtGui.QDesktopServices.openUrl(QtCore.QUrl(self._uri)):
+            self.dismiss()
+        else:
+            self.foot.setText('请打开 Windows 隐私设置')
+
+    def open_target(self):
+        page = self.ctx.pages['settings']
+        page.set_tab(page.tab_index('隐私'))
+        super().open_target()
+        QtCore.QTimer.singleShot(0, lambda: page._stack.currentWidget().ensureWidgetVisible(page.privacy_history))
+
+
+class ProxyNoticePage(NoticePage):
+    key, glyph, title = 'proxy_notice', G.GLOBE, '网络变化'
+    target, action_text = 'net', '查看网络'
+
+    def set_state(self, active, d):
+        info = d.get('generic') or d
+        proxy = info.get('system_proxy', d.get('sysproxy'))
+        endpoint = str(info.get('proxy_server') or '已开启') if proxy else '关闭'
+        if proxy and info.get('proxy_listening') is False:
+            endpoint += ' · 端口未监听'
+        adapters = '、'.join(a.get('name') or '' for a in info.get('tun_adapters') or [] if isinstance(a, dict))
+        tun = (adapters or '已接管') if info.get('tun') else '关闭'
+        other = f"WinHTTP {'开' if info.get('winhttp') else '关'}   ·   PAC {'开' if info.get('pac') else '关'}"
+        if d.get('ok'):
+            other += f"   ·   {d.get('mode') or ''}   {d.get('node') or ''}"
+        self.present('代理已启用' if active else '代理已关闭', '系统连接',
+                     ['系统代理   /   ' + endpoint, 'TUN   /   ' + tun, other], '只读检测，未修改网络')
 
 
 class MailNoticePage(NoticePage):
-    key, glyph, title, height = "mail_notice", G.MAIL, "邮件提醒", 236
-    icon_glyph = G.MAIL
-    accent_hex = "#F59E0B"
-    close_method = "_close_mail_notice"
+    rich, height = True, 208
+    key, glyph, title = 'mail_notice', G.MAIL, '邮件提醒'
+    tone, target, action_text = 'warning', 'mail_accounts', '管理邮箱'
 
     @staticmethod
-    def webmail_url(account: str) -> str:
-        domain = (account or "").rsplit("@", 1)[-1].lower().strip()
-        table = {
-            "163.com": "https://mail.163.com/",
-            "126.com": "https://mail.126.com/",
-            "yeah.net": "https://mail.yeah.net/",
-            "qq.com": "https://mail.qq.com/",
-            "foxmail.com": "https://mail.qq.com/",
-            "gmail.com": "https://mail.google.com/",
-            "outlook.com": "https://outlook.live.com/mail/",
-            "hotmail.com": "https://outlook.live.com/mail/",
-            "live.com": "https://outlook.live.com/mail/",
-            "icloud.com": "https://www.icloud.com/mail/",
-        }
-        return table.get(domain, "https://mail.163.com/")
+    def webmail_url(account):
+        domain = account.rsplit('@', 1)[-1].lower().strip()
+        return {'163.com': 'https://mail.163.com/', '126.com': 'https://mail.126.com/',
+                'yeah.net': 'https://mail.yeah.net/', 'qq.com': 'https://mail.qq.com/',
+                'foxmail.com': 'https://mail.qq.com/', 'gmail.com': 'https://mail.google.com/',
+                'outlook.com': 'https://outlook.live.com/mail/', 'hotmail.com': 'https://outlook.live.com/mail/',
+                'live.com': 'https://outlook.live.com/mail/', 'icloud.com': 'https://www.icloud.com/mail/'}.get(domain)
 
-    def set_item(self, item: dict):
-        item = item if isinstance(item, dict) else {}
-        sender = str(item.get("from") or "未知发件人")
-        subject = str(item.get("subject") or "（无主题）")
-        account = str(item.get("account") or "")
-        count = max(1, int(item.get("count") or 1))
-        self._account = account
-        self.set_info(
-            "● 新邮件提醒",
-            f"收到 {count} 封新邮件" if count > 1 else "收到新邮件",
-            f"发件人：{sender}",
-            f"主题：{subject}",
-            f"账户：{account}" if account else "",
-            "点击此卡片一键打开邮箱网页版；仅作邮件提醒，不读取正文、不自动标记已读。",
-            self.accent_hex, G.MAIL,
-        )
+    def set_item(self, item):
+        account = item.get('account') or ''
+        self.url = self.webmail_url(account)
+        self.action.set_text('打开网页版' if self.url else self.action_text)
+        if self.active:
+            self.action.setVisible(bool(self.url or self.island and self.target in self.island.nav.keys()))
+        self.bar.hint.setText(f"{item.get('count') or 1} 封新邮件")
+        self.foot.setText('只读邮件头，不标记已读')
+        self.body.present(self.tone, [(G.MAIL, item.get('from') or '未知发件人', account, None)],
+                          ' '.join(str(item.get('subject') or '无主题').split())[:900], event='mail')
 
-    def mousePressEvent(self, e):
-        url = self.webmail_url(getattr(self, "_account", ""))
-        try:
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
-        except Exception:  # noqa: BLE001
-            pass
-        isl = getattr(self.ctx, "island", None)
-        if isl is not None:
-            try:
-                isl._close_mail_notice()
-            except Exception:  # noqa: BLE001
-                pass
+    def on_show(self):
+        super().on_show()
+        if self.url:
+            self.action.show()
+
+    def open_target(self):
+        if not self.url:
+            super().open_target()
+        elif QtGui.QDesktopServices.openUrl(QtCore.QUrl(self.url)):
+            self.dismiss()
+        else:
+            self.foot.setText('无法打开浏览器')
 
 
 class AgentNoticePage(NoticePage):
-    key, glyph, title, height = "agent_notice", G.CHAT, "Agent 提醒", 236
-    icon_glyph = G.CHAT
-    accent_hex = "#8B5CF6"
-    close_method = "_close_agent_notice"
+    key, glyph, title = 'agent_notice', G.CHAT, '任务回执'
+    target, action_text = 'agents', '查看结果'
+    rich, height = True, 230
 
-    def set_state(self, kind: str, info: dict):
-        info = info if isinstance(info, dict) else {}
-        title = str(info.get("title") or "未命名 Agent")
-        cwd = str(info.get("cwd") or "")
-        task = str(info.get("task") or info.get("summary") or "等待处理")
-        pending = int(info.get("pending") or 0)
-        prov = str(info.get("provider") or "DSH")
-        prov = {"DSH": "DSH", "Codex": "Codex", "Claude Code": "Claude Code"}.get(prov, prov)
-        if kind == "need":
-            head, kicker, accent, icon = f"{prov} 需要你处理", f"● {prov} · 等待你的确认", "#F59E0B", G.CHAT
-            line2 = f"待处理事项：{pending} 项" if pending else "等待你的确认或回答"
-        else:
-            head, kicker, accent, icon = f"{prov} 已完成任务", f"● {prov} · 任务完成", "#34D399", G.CHECK
-            line2 = "任务已结束，可以查看结果"
-        self.set_info(kicker, head, f"任务标题：{title}" + (f" · {cwd}" if cwd else ""),
-                      f"内容：{task}", line2,
-                      f"本机 {prov} 任务提醒（只读检测）：不会自动修改会话或代回复。点击此卡片可收起。",
-                      accent, icon)
+    def set_state(self, kind, info):
+        from ..workfeed import task_key
+        self.item_key = task_key(info)
+        need = kind == 'need'
+        self.tone = 'warning' if need else 'success'
+        provider = info.get('provider') or '本机'
+        self.bar.hint.setText(f"{provider}  ·  {'等待你处理' if need else '已完成'}")
+        self.action.set_text('查看任务' if need else '查看结果')
+        when = info.get('updated') or time.time()
+        detail = time.strftime('%H:%M:%S', time.localtime(when))
+        if need:
+            detail += f"   ·   待处理 {info.get('pending') or 1} 项"
+        elif info.get('duration_ms') is not None:
+            detail += '   ·   耗时 '+_duration(info['duration_ms']/1000.)
+        if info.get('last_turn'):
+            detail += f"   ·   第 {info['last_turn']} 轮"
+        preview = cfg.get('agents.preview', True)
+        title, result = agent_copy(info, need, preview)
+        if not preview:
+            result = '已隐藏结果预览，可在任务页查看。'
+        self.body.present(self.tone, [(G.CHAT if need else G.CHECK, title, detail, None)], result, event='need' if need else 'done')
+        self.foot.setText('等待你的操作' if need else '本地结果摘要' if preview else '预览已关闭')
+        self._style()

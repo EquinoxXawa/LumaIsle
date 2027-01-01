@@ -10,7 +10,10 @@ import time
 
 from PySide6 import QtCore, QtGui
 
-from .anim import clamp, ease_out
+from ..core.config import cfg
+from . import aurora, deck
+from . import lyric_flow as flow
+from .anim import Motion, clamp, ease_out, lerp, smooth
 from .theme import KIND_COLORS, G, W, icon_font, theme, ui_font, ui_metrics
 from .widgets import rounded_pixmap
 
@@ -27,25 +30,6 @@ LYRIC_SIZE_MAX = 28
 LYRIC_MAX_W = 800.0
 # 胶囊画在 900px 宽的灵动岛窗口里；给徽标等右侧元素留出余量，避免放大歌词后被窗口裁切。
 LYRIC_CAPSULE_MAX_W = 872.0
-
-# 歌词/长文本字形宽度缓存：文本不变时无需每帧重复测量每个字符。
-_TEXT_METRICS_CACHE: dict[tuple[str, int], tuple[object, float, list[float]]] = {}
-
-
-def _text_metrics(text: str, px: float):
-    key = (text or "", max(1, round(px)))
-    hit = _TEXT_METRICS_CACHE.get(key)
-    if hit is None:
-        fm = ui_metrics(key[1], W.Medium)
-        widths = [0.0]
-        for ch in key[0]:
-            widths.append(widths[-1] + fm.horizontalAdvance(ch))
-        if len(_TEXT_METRICS_CACHE) > 320:
-            _TEXT_METRICS_CACHE.clear()
-        hit = (fm, widths[-1], widths)
-        _TEXT_METRICS_CACHE[key] = hit
-    return hit
-
 
 class PetFace:
     """原创小形象（极简「发光双眼」风格）。
@@ -69,20 +53,44 @@ class PetFace:
         self.blush = Spring(0, 120, 0.9, 0.003)
         self.mood = "default"
         self._last_mood = ""
+        self.fx = None
+        self.task = ''
+        self.task_since = 0.
+        self._last_tap = self._shy_until = self._leave_at = self._approach = -10.
+        self._hold = (0., 0.)
         self._near = False
         self.blink_at = time.monotonic() + 2.5
         self.last_attention = time.monotonic()
         self.surprise_until = 0.0
+        self._smile_until = self._mail_until = self._confused_until = 0.
+        self._raise_until = 0.0
+        self._reaction = None
         self._t = time.monotonic()
         self.spread = 0.0          # 被按压时两眼额外分开的距离（s=1 时的像素）
         self.tilt = 0.0            # 被按压时每只眼向外倾斜的角度
 
     # ---------- 事件 ----------
+    def tap(self):
+        now = time.monotonic()
+        if now-self._last_tap < .55:
+            self._shy_until = now+1.3
+        self._last_tap = now
+
     def react(self, kind: str = "surprise"):
         self.last_attention = time.monotonic()
-        if kind == "surprise":
+        if Motion.reduced:
+            return
+        if kind in ("done", "need", "mail", "failed"):
+            # 提醒卡会挡住小脸；在下一次可见绘制时再开始，不在后台空耗动画。
+            self._reaction = (kind, self.last_attention + 12.)
+        elif kind == "surprise":
             self.surprise_until = time.monotonic() + 1.4
             self.wide.v += 9.0
+
+    def cancel_reaction(self):
+        self._reaction = None
+        self._smile_until = self._mail_until = self._confused_until = 0.
+        self._raise_until = self.surprise_until = 0.
 
     def _pick(self):
         import random
@@ -93,34 +101,93 @@ class PetFace:
     # ---------- 状态推进 ----------
     def _step(self, look: QtCore.QPointF, near: bool, s: float):
         now = time.monotonic()
-        dt = min(0.05, max(0.001, now - self._t))
+        dt = max(0.0, now - self._t)
         self._t = now
+        if Motion.reduced or self.fx and not self.fx.on("pet"):
+            self._m = "default"
+            self._reaction = None
+            for sp in (self.ex, self.ey, self.lh, self.rh, self.tired, self.wide, self.morph, self.blush):
+                sp.snap(0)
+            return 0.0
+        if self._reaction:
+            kind, expires = self._reaction
+            self._reaction = None
+            if now < expires:
+                if kind == "done":
+                    self.blink_at = now
+                    self._smile_until = now+.88
+                elif kind == 'mail':
+                    self._mail_until = now+1.3
+                elif kind == 'failed':
+                    self._confused_until = now+1.25
+                else:
+                    self._raise_until = now + .85
         if near and not self._near:
+            self._approach = now
             self._pick()                       # 鼠标刚靠近：随机换表情
         elif not near and self._near:
+            self._hold, self._leave_at = (self.ex.x, self.ey.x), now
             self.mood = "default"
         self._near = near
         if near:
             self.last_attention = now
         m = self.mood if near else "default"
+        if near and now-self._approach < .19:
+            m = 'default'
+        if .0 < self._smile_until-now < .68:
+            m = "happy"
+        if now < self._shy_until:
+            m = 'shy'
+        age = now-self.fx.story_at if self.fx and self.fx.on('stories') and not near else 100.
+        if age < 3.6 and self.fx.story == 3:
+            m = 'happy' if age > .8 else 'star'
         if now < self.surprise_until:
             m = "surprise"
         self._m = m
         # 视线
-        if not near and abs(look.x()) > 420 * s:
-            tx = math.sin(now * 0.55) * 0.8 + math.sin(now * 1.7) * 0.15
-            ty = math.sin(now * 0.37) * 0.35
-        else:
-            tx = clamp(look.x() / (90.0 * s), -1, 1)
-            ty = clamp(look.y() / (60.0 * s), -1, 1)
+        tx = clamp(look.x() / (90.0 * s), -1, 1)
+        ty = clamp(look.y() / (60.0 * s), -1, 1)
+        if not near and now-self._leave_at < .21:
+            tx, ty = self._hold
+        elif not near and (abs(look.x()) > 420*s or abs(look.y()) > 240*s):
+            # 光标远离时也保留原版可见的左右扫视，不让眼睛停在亚像素范围内。
+            tx = math.sin(now*.55)*.8 + math.sin(now*1.7)*.15
+            ty = math.sin(now*.37)*.35
+        if age < 3.6:
+            tx = (1.-2*smooth(age/2.8)) if self.fx.story == 0 else math.sin(age*1.8)*1.35
+            ty = -.72+smooth(age/2.6)
+        # 只改变目光，不改变原版发光双眼的几何；真人靠近时优先跟随鼠标。
+        if not near and self.task and age >= 3.6:
+            beat = (now-self.task_since) % 6.8
+            glance = smooth(beat/.38)*smooth((1.65-beat)/.55)
+            if self.task == 'download':
+                tx, ty = lerp(tx, .48, glance), lerp(ty, .95, glance)
+            elif self.task == 'agents':
+                tx, ty = .37+.18*math.sin(now*1.3), .12
+            elif self.task == 'need':
+                tx = lerp(tx, clamp(look.x()/110., -1., 1.), glance)
+                ty = lerp(ty, clamp(look.y()/90., -1., 1.), glance)
         if m == "shy":
             tx, ty = tx * 0.3 + 0.5, 0.75          # 害羞：看向斜下方
+        if now < self._mail_until:
+            tx, ty = 1., -.45
+        if now < self._raise_until:
+            ty = -1.0
+        if now < self._confused_until:
+            tx, ty = .85*math.sin((self._confused_until-now)*6.), -.32
+        persona = getattr(self,'persona','natural')
+        energy = {'quiet':.62,'focus':.45,'sleepy':.75,'lively':1.23}.get(persona,1.)
+        if not near:
+            tx *= energy
+            ty = ty*energy + getattr(self,'beat',0.)*.26
         self.ex.to(tx)
         self.ey.to(ty)
         self.lh.to({"happy": 1, "laugh": 1, "shy": 0.55, "wink": 1}.get(m, 0) if m != "wink" else 0)
-        self.rh.to({"happy": 1, "laugh": 1, "shy": 0.55, "wink": 1}.get(m, 0))
-        self.tired.to(0.55 if (now - self.last_attention > 60 and m == "default") else 0.0)
-        self.wide.to({"star": 0.3, "surprise": 0.35}.get(m, 0.0))
+        self.rh.to(.42 if now < self._confused_until else {"happy": 1, "laugh": 1, "shy": 0.55, "wink": 1}.get(m, 0))
+        idle = min(now-self.last_attention,getattr(self,'idle_seconds',float('inf')))
+        rest = {'sleepy':20,'quiet':45,'lively':100,'focus':120}.get(persona,60)
+        self.tired.to(.84*smooth((idle-rest)/18) if not self.task and m=='default' else 0.)
+        self.wide.to(.18 if near and now-self._approach < .2 else {"star": .3, "surprise": .35}.get(m, 0.))
         self.morph.to(1.0 if m in ("love", "squint", "pout") else 0.0)
         self.blush.to({"shy": 1.0, "love": 0.8, "happy": 0.5, "laugh": 0.6, "wink": 0.5}.get(m, 0.0))
         for sp in (self.ex, self.ey, self.lh, self.rh, self.tired, self.wide, self.morph, self.blush):
@@ -129,7 +196,7 @@ class PetFace:
         dur = 0.16 + 0.18 * self.tired.x
         if now >= self.blink_at + dur:
             gap = 2.4 + (math.sin(now * 12.9898) * 0.5 + 0.5) * 3.2
-            self.blink_at = now + gap * (1.6 if self.tired.x > 0.3 else 1.0)
+            self.blink_at = now + gap / energy * (1.6 if self.tired.x > 0.3 or time.localtime().tm_hour < 6 else 1.0)
         b = 0.0
         if self.blink_at <= now < self.blink_at + dur and m in ("default", "pout", "shy", "star"):
             b = math.sin((now - self.blink_at) / dur * math.pi)
@@ -167,9 +234,11 @@ class PetFace:
         lx, ly = self.ex.x, self.ey.x
         bounce = math.sin(now * 16) * 1.6 * s if m == "laugh" else 0.0
         base_w, base_h, gap = 11.0 * s, 15.0 * s, 15.0 * s
-        eye_col = theme.text(0.95 * a)
+        eye_col = theme.detail('pet',theme.text(0.95 * a))
         glow_col = QtGui.QColor(theme.on_color()) if theme.dark else QtGui.QColor(0, 0, 0, 0)
         pink = QtGui.QColor(255, 92, 138)
+        if self.fx and self.fx.on('pet'):
+            flow.pool(p, QtCore.QPointF(cx+lx*5*s, cy+ly*3*s), 36*s, theme.accent, .145*a*(1-b*.85))
         centers = []
         for side in (-1, 1):
             p.save()
@@ -245,7 +314,14 @@ class PetFace:
                     eye = eye.subtracted(lid)
                 if not eye.isEmpty():
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(eye_col)
+                    if self.fx and self.fx.on('pet'):
+                        lens = QtGui.QLinearGradient(ex+lx*s, r.top(), ex-lx*s, r.bottom())
+                        lens.setColorAt(0., theme.text(a))
+                        lens.setColorAt(.58, eye_col)
+                        lens.setColorAt(1., flow.mix(eye_col, flow.alpha(theme.accent_text(), a), .26))
+                        p.setBrush(lens)
+                    else:
+                        p.setBrush(eye_col)
                     p.drawPath(eye)
                 if m == "star" and r.height() > 6 * s:
                     sc = QtGui.QColor(20, 20, 26, round(220 * a)) if not theme.dark else QtGui.QColor(30, 30, 40, round(200 * a))
@@ -303,6 +379,14 @@ class PetFace:
 class CompactView:
     def __init__(self):
         self.media: dict = {}
+        self.cover_rect = None
+        self.work_rect = None
+        self.jobs = ()
+        self.inline = None
+        self.reading = False
+        self.reading_span = 76.
+        self.natural_width = 0.
+        self.work_hover = False
         self.cover: QtGui.QPixmap | None = None
         self.activity: dict | None = None
         self._act_val: float = 0.0
@@ -311,9 +395,8 @@ class CompactView:
         self.badges: dict[str, int] = {}
         self.weather: tuple | None = None   # (glyph, "18°", font_family)
         self.ticker: list[tuple[str, float, float]] = []  # (name, price, pct)
-        self._mode = "idle"
         self._mode_t = 0.0
-        # 收起态视图（滚轮切换）：clock = 时间天气，pet = 可爱形象，music = 音乐
+        # 兼容旧视图键：clock 是自定义空闲布局，music 是自定义音乐布局。
         self.views = ["clock", "pet", "music", "monitor"]
         self.view = "clock"
         self.auto_scene = True
@@ -329,33 +412,43 @@ class CompactView:
         self._view_t = -10.0
         self.look = QtCore.QPointF(0, 0)      # 光标相对胶囊中心的位置（形象的眼睛会看过去）
         self.near = False                      # 光标在附近（形象开心）
+        self.fx = aurora.Aurora()
+        self.sunrise = self.sunset = 0.
+        self.weather_rect = self.lyric_rect = self.pet_rect = None
+        self._deck_center = QtCore.QPointF()
+        self.load_modules()
         self.pet = PetFace()
+        self.pet.fx = self.fx
+        self._last_scene = None
+        self._transport_shift = False
+        self._last_act = self._outgoing = None
+        self._direction = 1
+        self._old_cover = None
+        self._cover_at = -10.
+        self.weather_code = ''
+        self.spectrum = None
+        self._job_since = 0.
+        self._job_key = None
         self._bars = [0.0] * 4
         self._peak = 0.0
         # 歌词（由 app 设置：services.lyrics.Lyrics 或 None）
         self.lyrics = None
-        self._lyr_state = "idle"      # idle / loading / none / ready
+        self._lyr_state = "idle"      # idle / loading / error / none / ready
         self.lyric_px = LYRIC_SIZE_DEFAULT
-        self._lyr_w = 0.0
+        self.light = flow.CoverLight()
+        self._preview = None
         self._lyr_idx = -2
-        self._lyr_prev = ""
-        self._lyr_t = 0.0
-        self._lyr_cur = ""
-        self._lyr_tr_cur = ""
-        self._lyr_tr_prev = ""
-        self._lyr_tr_t = -10.0
-        self._lyr_w_from = 0.0
-        self._lyr_w_to = 0.0
-        self._lyr_w_t = -10.0
-        self._lyr_anim_w = 0.0
-        self._lyr_beat = 0.0
-        self._lyr_beat_avg = 0.0
-        self._lyr_beat_last = 0.0
-        self._lyr_beat_paint = 0.0
+        self._lyr_prev = None
+        self._lyr_t = 0.
+        self._lyr_w = 320.
+        self._shrink_at = 0.
+        self._has_translation = False
+        self._energy_at = time.monotonic()
         self.lyric_offset_ms = 0
         self.lyric_translation = True
         self.lyric_karaoke = True
         # 隐私设备占用（麦克风 / 摄像头）指示点
+        self.orbit_privacy = False
         self.privacy: list[dict] = []
         # 实时字幕（收起态两行：日语 / 中文）
         self.sub_on = False
@@ -367,24 +460,67 @@ class CompactView:
         self.play_hover = 0.0
 
     # --- 数据 ---
+    def load_modules(self):
+        from ..core.config import cfg
+        self.idle_modules = deck.normalize('idle', cfg.get('island.idle_modules'))
+        self.music_modules = deck.normalize('music', cfg.get('island.music_modules'))
+
+    def visible_modules(self):
+        m = self.mode()
+        if m == 'idle':
+            return self.idle_modules
+        if m == 'media' and self.playing():
+            return self.music_modules
+        return ()
+
     def set_media(self, m: dict):
         self.media = m or {}
 
     def lyric_font(self) -> QtGui.QFont:
-        return ui_font(self.lyric_px, W.Medium)
+        return ui_font(self.lyric_px, W.DemiBold)
+
+    @property
+    def translation_px(self):
+        return cfg.get('hub.translation_px',0) or max(9, round(self.lyric_px * .70))
 
     def _sync_lyric_width(self):
-        """按当前字号与整首最长一行计算胶囊宽度，避免每句都抖动。"""
-        if self.lyrics:
-            fm = ui_metrics(self.lyric_px, W.Medium)
-            widest = max((fm.horizontalAdvance(x) for x in self.lyrics.lines), default=0)
-            if self.lyric_translation:
-                fmt = ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
-                widest = max(widest, max((fmt.horizontalAdvance(x) for x in self.lyrics.trans if x), default=0))
-            max_w = min(LYRIC_MAX_W, max(760.0, 760.0 * self.lyric_px / LYRIC_SIZE_DEFAULT))
-            self._lyr_w = clamp(widest + 160, W_TEXT, max_w)
+        self._has_translation = bool(self.lyrics and self.lyric_translation and any(self.lyrics.trans))
+        self._shrink_at = 0.
+
+    def _line_width(self, idx):
+        w = flow.width(self.lyrics.lines[idx], self.lyric_px)
+        if self._has_translation:
+            w = max(w, flow.width(self.lyrics.trans[idx], self.translation_px, W.Normal))
+        return clamp(math.ceil((w+152)/16)*16, 336., LYRIC_MAX_W)
+
+    def _phrase_width(self, pos, now):
+        # 这里只决定尺寸目标，位移由岛身现有的阻尼弹簧负责，不叠加另一条弹性曲线。
+        if not self.lyrics or not self.playing():
+            self._shrink_at = 0.
+            return 336.
+        lyr = self.lyrics
+        i, line, _ = lyr.at(pos)
+        want = self._line_width(i) if line else 336.
+        near = want
+        for j in range(i+1, min(len(lyr.times), i+3)):
+            dt = lyr.times[j]-pos
+            upcoming = self._line_width(j)
+            if dt < (.62 if line else 1.4):
+                want = max(want, upcoming)
+            if dt < 5.5:
+                near = max(near, upcoming)
+        if want > self._lyr_w or Motion.reduced:
+            self._lyr_w = want
+            self._shrink_at = 0.
+        elif self._lyr_w-near > 56:
+            if not self._shrink_at:
+                self._shrink_at = now+.85
+            elif now >= self._shrink_at:
+                self._lyr_w = near
+                self._shrink_at = 0.
         else:
-            self._lyr_w = 0.0
+            self._shrink_at = 0.
+        return self._lyr_w
 
     def set_lyric_size(self, px) -> int:
         """调整歌词字号；返回实际生效的整数值。"""
@@ -414,52 +550,30 @@ class CompactView:
         self.privacy = list(items or [])
 
     def set_monitor(self, st):
+        self.fx.before = self.monitor
+        self.fx.sample_at = time.monotonic()
         self.monitor = dict(st or {})
+        battery = self.monitor.get('battery')
+        self.fx.battery = bool(battery and not getattr(battery, 'power_plugged', True))
 
     def set_lyrics(self, lyr):
-        """设置当前歌曲的歌词；按最长一行确定胶囊宽度（避免每句都改变宽度）。"""
-        now = time.monotonic()
-        if lyr:
-            self.lyrics = lyr
-            self._lyr_state = "ready"
-            # 新歌词就绪：让首行从下方弹性滑入并淡入；' ' 作为虚拟旧行触发入场动效
-            self._lyr_prev = " "
-            self._lyr_idx, self._lyr_t = -2, now
-            self._lyr_cur = self._lyr_tr_cur = self._lyr_tr_prev = ""
-            self._lyr_tr_t = now
-            self._sync_lyric_width()
-            self._lyr_w_from = self._anim_lyric_width(now)
-            self._lyr_w_to = self._lyr_w
-            self._lyr_w_t = now
-        else:
-            # 切歌过渡：保留旧行状态，让下一次 paint 自动把它淡出
-            self.lyrics = None
-            self._lyr_state = "idle"
+        self.lyrics = lyr
+        self._lyr_state = "ready" if lyr else "idle"
+        self._lyr_idx, self._lyr_prev, self._preview = -2, None, None
+        self._lyr_w = 336.
+        self._sync_lyric_width()
 
     def set_lyrics_state(self, state: str):
-        """歌词加载状态：loading=同步中，none=暂无歌词，error=加载失败（后台仍会重试）。"""
-        if state not in ("idle", "loading", "none", "error", "ready"):
-            state = "idle"
-        if state == self._lyr_state:
-            return
-        self._lyr_state = state
-        now = time.monotonic()
-        if state in ("loading", "none", "error"):
-            self.lyrics = None
-            # 保留 _lyr_idx/_lyr_cur 以便旧歌词平滑淡出
-            self._lyr_w_from = self._anim_lyric_width(now)
-            self._lyr_w_to = 360.0 if state == "loading" else (330.0 if state == "error" else 300.0)
-            self._lyr_w_t = now
-        elif state == "idle":
-            self._lyr_w_from = self._anim_lyric_width(now)
-            self._lyr_w_to = 300.0
-            self._lyr_w_t = now
+        if state != self._lyr_state:
+            if state != "ready":
+                self.set_lyrics(None)
+            self._lyr_state = state
 
     def media_pos(self) -> float:
         m = self.media
         pos = float(m.get("position") or 0)
         if m.get("playing"):
-            pos += time.monotonic() - float(m.get("stamp") or time.monotonic())
+            pos += (time.monotonic() - float(m.get("stamp") or time.monotonic())) * m.get("rate", 1.)
         dur = float(m.get("duration") or 0)
         return min(pos, dur) if dur > 0 else pos
 
@@ -468,42 +582,6 @@ class CompactView:
         if not self.playing() or not self.lyrics or not self.media.get("title"):
             return -1, "", ""
         return self.lyrics.at(self.media_pos() + self.lyric_offset_ms / 1000.0)
-
-    def _lyric_width_for(self, text: str, tr: str = "") -> float:
-        fm = ui_metrics(self.lyric_px, W.Medium)
-        w = _text_metrics(text or "", self.lyric_px)[1]
-        if tr and self.lyric_translation:
-            ft = ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal)
-            w = max(w, float(ft.horizontalAdvance(tr)))
-        max_w = min(LYRIC_MAX_W, max(760.0, 760.0 * self.lyric_px / LYRIC_SIZE_DEFAULT))
-        return clamp(w + 160.0, 320.0, max_w)
-
-    @staticmethod
-    def _ease_back(x: float) -> float:
-        x = clamp(x, 0.0, 1.0)
-        c1 = 1.70158
-        c3 = c1 + 1.0
-        y = x - 1.0
-        return 1.0 + c3 * y * y * y + c1 * y * y
-
-    def _anim_lyric_width(self, now: float) -> float:
-        if self._lyr_w_to > 0.0:
-            k = self._ease_back((now - self._lyr_w_t) / 0.38)
-            self._lyr_anim_w = self._lyr_w_from + (self._lyr_w_to - self._lyr_w_from) * k
-        else:
-            self._lyr_anim_w = max(self._lyr_anim_w, self._lyr_w if self.lyrics else 0.0)
-        return clamp(max(300.0, self._lyr_anim_w), 300.0, LYRIC_CAPSULE_MAX_W - 34.0)
-
-    def _step_beat(self, peak: float, now: float) -> float:
-        dt = clamp(now - self._lyr_beat_paint, 0.0, 0.12)
-        self._lyr_beat_paint = now
-        p = clamp(float(peak or 0.0), 0.0, 1.0)
-        if p > max(0.16, self._lyr_beat_avg * 1.45) and now - self._lyr_beat_last > 0.22:
-            self._lyr_beat = 1.0
-            self._lyr_beat_last = now
-        self._lyr_beat_avg += (p - self._lyr_beat_avg) * 0.04
-        self._lyr_beat *= math.exp(-dt * 8.0)
-        return self._lyr_beat
 
     # --- 实时字幕 ---
     def set_sub_running(self, on: bool):
@@ -523,7 +601,10 @@ class CompactView:
         return self.sub_on and bool(self.sub_jp or self.sub_zh) and time.monotonic() - self.sub_t < SUB_HOLD_S
 
     def set_cover(self, img):
-        self.cover = rounded_pixmap(img, 26, 7) if img is not None else None
+        self._old_cover = self.cover
+        self._cover_at = time.monotonic()
+        self.cover = rounded_pixmap(img, 36, 9) if img is not None else None
+        self.light.set(self.cover)
 
     def show_activity(self, act: dict, duration: float = 2.4):
         now = time.monotonic()
@@ -535,6 +616,7 @@ class CompactView:
             self._act_frame_t = now
         self._act_change_t = 0.0
         self.activity = a
+        self.fx.pulse(.18)
 
     def update_activity(self, **kw):
         """原地更新（例如连续调音量时不重新入场）。"""
@@ -578,6 +660,7 @@ class CompactView:
 
     def cycle_view(self, d: int, manual: bool = True):
         i = self.views.index(self.view) if self.view in self.views else 0
+        self._direction = 1 if d < 0 else -1
         self.view = self.views[(i + (1 if d < 0 else -1)) % len(self.views)]
         self._view_t = time.monotonic()
         if manual:
@@ -634,18 +717,38 @@ class CompactView:
         else:
             self.activity = None
             m = {"music": "media", "pet": "pet", "monitor": "monitor"}.get(self.view, "idle")
-        if m != self._mode:
-            self._mode = m
-            self._mode_t = now
         return m
 
     def busy(self) -> bool:
         """是否需要持续动画帧。"""
-        return self.mode() in ("media", "activity", "pet", "subtitle") or time.monotonic() - self._view_t < 1.4
+        now = time.monotonic()
+        m = self.mode()
+        pet_active = (m == 'pet' or self.pet_rect is not None) and self.fx.on('pet') and (
+            -.06 <= now-self.pet.blink_at < .36 or now-self.fx.story_at < 3.6
+            or now < self.pet.surprise_until or now < self.pet._raise_until)
+        return (m in ("activity", "subtitle") or m == "media" and self.playing()
+                or pet_active or self.near or now-self._mode_t < .4 or now-self.fx.flipped < .4
+                or m == 'monitor' and now-self.fx.sample_at < .3 or now-self.fx.ripple < .8)
 
     # --- 尺寸 ---
     def size_hint(self) -> tuple[float, float]:
         m = self.mode()
+        width, height = self._base_size(m)
+        self.natural_width = width
+        if self.inline and self.inline.extra and self.inline.route:
+            width = min(LYRIC_CAPSULE_MAX_W, width+self.inline.extra)
+        if self._extra_work(m):
+            width = min(LYRIC_CAPSULE_MAX_W, width + self._work_width(m))
+        return width, height
+
+    def _work_width(self, mode):
+        return 164 if mode == 'pet' and len(self.jobs)==1 else 82
+
+    def _extra_work(self, mode):
+        return self.jobs and (mode in ('pet', 'monitor') and 'jobs' in self.idle_modules or
+                              mode == 'media' and not self.playing() and 'jobs' in self.music_modules)
+
+    def _base_size(self, m):
         nb = sum(1 for v in self.badges.values() if v)
         if m == "activity":
             a = self.activity
@@ -660,35 +763,146 @@ class CompactView:
         if m == "media":
             if not self.playing() and not self.media.get("title"):
                 return 190 + nb * 12, H_MEDIA
-            h = float(H_MEDIA)
-            if self.lyrics:
-                fh = float(ui_metrics(self.lyric_px, W.Medium).height())
-                if self.lyric_translation and any(self.lyrics.trans):
-                    fh += float(ui_metrics(max(9, int(round(self.lyric_px * 0.68))), W.Normal).height()) - 4
-                h = max(h, fh + 14)
-            now = time.monotonic()
-            w = self._anim_lyric_width(now)
-            return min(LYRIC_CAPSULE_MAX_W, max(300.0, w) + 34 + nb * 12), h
+            if not self.playing():
+                title = flow.width(self.media.get('title', ''), 13)
+                artist = flow.width(self.media.get('artist') or '', 10, W.Normal)
+                return clamp(max(title, artist)+112, 218., 330.)+14*nb, 46.
+            h = ui_metrics(self.lyric_px, W.DemiBold).height()+14 if self.lyrics else H_MEDIA
+            if self._has_translation:
+                h += ui_metrics(self.translation_px).height()+1
+            pos = self.media_pos()+self.lyric_offset_ms/1000.
+            w = deck.width(self, 'music', self._phrase_width(pos, time.monotonic())-120.)
+            return min(LYRIC_CAPSULE_MAX_W, w+nb*12), max(H_MEDIA, h)
         if m == "monitor":
-            return 348 + nb * 12, H_MEDIA
+            return (374 + nb*14, 42) if self.fx.on("instruments") else (348 + nb*12, H_MEDIA)
         if m == "pet":
-            return 150 + nb * 14, H_IDLE
-        w = 150 + (64 if self.weather else 0) + nb * 14
-        return w, H_IDLE
+            if self._extra_work(m):
+                return 88 + nb*14, 42
+            # 任务与小脸同排时按内容收紧，两端留白相近；纯小脸仍保留原来的活动空间。
+            return (112 if self.inline and self.inline.route else 150) + nb*14, H_IDLE
+        tall = {'weather','jobs','net'}.intersection(deck.modules(self,'idle'))
+        return deck.width(self, 'idle')+nb*12, 42 if tall else 38
 
     # --- 绘制 ---
     def paint(self, p: QtGui.QPainter, r: QtCore.QRectF, alpha: float, peak: float):
         if alpha <= 0.01 or r.width() < 40:
             return
         m = self.mode()
-        fade = ease_out((time.monotonic() - self._mode_t) / 0.28)
-        a = alpha * fade
-        self._peak = self._peak * 0.6 + peak * 0.4
+        self.pet.beat = max(0.,min(1.,peak)) if self.playing() else 0.
+        if self.weather_code and cfg.get('hub.environment',True) and self.fx.on('weather') and not self.fx.saving():
+            from .atmosphere import weather_layer
+            p.save();p.setOpacity(alpha);weather_layer(p,r,self.weather_code,time.monotonic(),compact=True);p.restore()
+        outer = r
+        inline = self.inline if self.inline and self.inline.primary else None
+        reserve = inline.extra if inline else 0.
+        if self.reading and m == 'media' and not self.playing():
+            # 只用实际展开的空间容纳状态图标。回缩时同步释放留白，避免播放键先向右跳一下。
+            spread = max(0., outer.width()-self.natural_width)
+            reserve = 30.*min(1., spread/self.reading_span)
+            if inline and inline.route and not inline.cached_notice:
+                reserve = max(reserve, inline.extra)
+        if inline:
+            inline.slot = QtCore.QRectF()
+        if reserve:
+            r = r.adjusted(0, 0, -reserve, 0)
+        self.work_rect = self.weather_rect = self.pet_rect = self.lyric_rect = None
+        if self._extra_work(m) and r.width() >= 180:
+            room = min(self._work_width(m), max(55., r.width()-(88 if m=='pet' else 140)))
+            p.save();p.setOpacity(alpha)
+            deck.job_chip(p, QtCore.QRectF(r.right()-room,r.top(),room-10,r.height()),self,time.monotonic())
+            p.restore()
+            r = r.adjusted(0, 0, -room, 0)
+        now = time.monotonic()
+        scene = (m, self.playing() if m == 'media' else None)
+        if scene != self._last_scene:
+            if m == 'pet' and self._last_scene and self._last_scene[0] == 'media' and self.fx.on('transition'):
+                self.pet.blink_at = now+.07
+            self._outgoing = None
+            self._mode_t = now
+            self._close_eyes = bool(self._last_scene and self._last_scene[0] == "pet")
+            self._transport_shift = bool(self._last_scene and self._last_scene[0] == m == 'media')
+            if (self._last_scene and self.fx.on('transition') and
+                    'subtitle' not in (m, self._last_scene[0])):
+                self._outgoing = self._snapshot(p, r, self._last_scene)
+            self._last_scene = scene
+            self._slide = self._direction if now-self._view_t < .25 else 1
+            self._direction = 1
+        self._last_act = self.activity
+        k = smooth((now-self._mode_t)/.24) if self._outgoing is not None and self.fx.on('transition') else 1.
+        self._peak = self._peak*.6+float(peak or 0.)*.4
         p.save()
         p.setClipRect(r.adjusted(6, 0, -6, 0), Qt.ClipOperation.IntersectClip)
-        p.translate(0.0, (1.0 - fade) * 3.0)
-        if m != "media":
-            self.play_rect = None
+        if k < 1. and self._transport_shift:
+            # 暂停与恢复共用封面、按钮。只让中央文字交棒，旧句完全退场后再呈现新标题。
+            self._scene(p, r, m, alpha, content=smooth((k-.43)/.57))
+            if k < .43:
+                p.setClipRect(r.adjusted(44, 1, -42, -4), Qt.ClipOperation.IntersectClip)
+                p.setOpacity(alpha*(1-smooth(k/.43)))
+                p.drawPixmap(r.topLeft()-QtCore.QPointF(0, 13*k), self._outgoing)
+        else:
+            if k < 1.:
+                # 相邻前景使用同一个裁切分界，不在过渡中叠出两行文字。
+                dy = self._slide*r.height()
+                seam = r.bottom()-k*r.height() if self._slide > 0 else r.top()+k*r.height()
+                above = QtCore.QRectF(r.left(), r.top(), r.width(), seam-r.top())
+                below = QtCore.QRectF(r.left(), seam, r.width(), r.bottom()-seam)
+                p.save()
+                p.setClipRect(above if self._slide > 0 else below, Qt.ClipOperation.IntersectClip)
+                p.setOpacity(alpha*(1-.45*k))
+                if m == 'media' and self._close_eyes:
+                    p.translate(0, r.center().y()-dy*k)
+                    p.scale(1., max(.12, 1.-k*1.65))
+                    p.translate(0, -r.center().y()+dy*k)
+                p.drawPixmap(r.center()-QtCore.QPointF(self._outgoing.deviceIndependentSize().width()/2,
+                             self._outgoing.deviceIndependentSize().height()/2+dy*k), self._outgoing)
+                p.restore()
+                flow.pool(p, r.center(), r.height()*1.3, theme.accent, .12*math.sin(k*math.pi))
+                p.setClipRect(below if self._slide > 0 else above, Qt.ClipOperation.IntersectClip)
+                p.translate(0., (1.-k)*dy)
+            else:
+                self._outgoing = None
+            self._scene(p, r, m, alpha*(.55+.45*k))
+        p.restore()
+        if inline:
+            if inline.slot.isEmpty() and (inline.extra or m == 'pet'):
+                # 非播放器布局没有频谱位；借用末端的独立小图标，不分裂第二个窗口。
+                # 小脸模式没有额外任务槽。先扣除右侧未读点的实际步长，再放可点击的任务环。
+                inset = self._pet_badge_span() if m == 'pet' else 0.
+                slot = QtCore.QRectF(outer.right()-38-inset, outer.y(), 26, outer.height())
+                visibility = smooth((reserve-17.)/11.) if self.reading and m == 'media' and not self.playing() else 1.
+                if visibility > .01:
+                    inline.paint_slot(p, slot, alpha*visibility)
+            inline.paint_rail(p, outer)
+        self._paint_privacy(p, outer, alpha)
+
+    def _snapshot(self, painter, r, scene):
+        # 只在模式变化时缓存一帧旧前景，不含桌面、字幕和隐私指示。快速滚动不排队。
+        old, playing = scene
+        if old == 'activity' and not self._last_act:
+            return None
+        scale = painter.device().devicePixelRatioF()
+        image = QtGui.QPixmap(max(1, round(r.width()*scale)), max(1, round(r.height()*scale)))
+        image.setDevicePixelRatio(scale)
+        image.fill(Qt.GlobalColor.transparent)
+        saved = self.media, self.activity, self.play_rect, self.cover_rect, self.inline
+        self.inline = None
+        hits = self.work_rect, self.weather_rect, self.pet_rect, self.lyric_rect
+        try:
+            if old == 'media':
+                self.media = dict(self.media, playing=playing)
+            if old == 'activity':
+                self.activity = self._last_act
+            with QtGui.QPainter(image) as qp:
+                qp.setRenderHints(painter.renderHints())
+                qp.translate(-r.topLeft())
+                self._scene(qp, r, old, 1.)
+        finally:
+            self.media, self.activity, self.play_rect, self.cover_rect, self.inline = saved
+            self.work_rect, self.weather_rect, self.pet_rect, self.lyric_rect = hits
+        return image
+
+    def _scene(self, p, r, m, a, content=1.):
+        self.cover_rect = self.play_rect = None
         if m == "activity":
             self._paint_activity(p, r, a)
         elif m == "subtitle":
@@ -697,24 +911,24 @@ class CompactView:
             if not self.media.get("title"):
                 self._paint_no_media(p, r, a)
             else:
-                self._paint_media(p, r, a)
+                self._paint_media(p, r, a, content)
         elif m == "monitor":
             self._paint_monitor(p, r, a)
         elif m == "pet":
             self._paint_pet(p, r, a)
         else:
             self._paint_idle(p, r, a)
-        p.restore()
-        self._paint_privacy(p, r, alpha)
-        if m != "activity":
-            self._paint_dots(p, r, alpha)
 
     def _paint_privacy(self, p, r, alpha):
         """隐私指示灯：麦克风 / 摄像头 / 屏幕共享占用时在胶囊右上角显示脉动徽标。"""
         from ..core.config import cfg
-        if not cfg.get("privacy.indicator", True):
+        if self.orbit_privacy or not cfg.get("privacy.indicator", True):
             return
         if not self.privacy:
+            return
+        style=cfg.get('privacy.style','halo')
+        # 任务签展开时，图标和状态文字已经直接说明占用；收起后必须恢复常驻标志。
+        if self.inline and self.inline.primary and self.inline.primary.kind=='privacy' and self.inline.sheet.height()>36 and style!='strong':
             return
         kinds = {str(x.get("kind") or "") for x in self.privacy}
         if "cam" in kinds or "webcam" in kinds:
@@ -724,11 +938,14 @@ class CompactView:
         else:
             col = (255, 159, 10)
         now = time.monotonic()
-        pulse = 0.5 + 0.5 * math.sin(now * 4.4)
+        pulse = .5 if not self.fx.on('alerts') or not cfg.get('privacy.flash',True) else .5+.5*math.sin(now*2.8)
         cx, cy = r.right() - 10.0, r.y() + 9.0
         p.save()
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         p.setPen(Qt.PenStyle.NoPen)
+        if style=='edge':
+            p.setPen(aurora.pen(QtGui.QColor(*col,int((150+85*pulse)*alpha)),2.))
+            p.drawLine(QtCore.QPointF(r.right()-48,r.bottom()-3),QtCore.QPointF(r.right()-22,r.bottom()-3))
         glow = QtGui.QRadialGradient(cx, cy, 13.0)
         glow.setColorAt(0.0, QtGui.QColor(*col, int((190 + 50 * pulse) * alpha)))
         glow.setColorAt(0.45, QtGui.QColor(*col, int(95 * alpha)))
@@ -736,10 +953,11 @@ class CompactView:
         p.setBrush(QtGui.QBrush(glow))
         p.drawEllipse(QtCore.QPointF(cx, cy), 13.0, 13.0)
         # 向外扩散的警示环
-        ring_r = 5.5 + 4.5 * pulse
+        ring_r = 5.4 + 1.4 * pulse
         p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
         p.setPen(QtGui.QPen(QtGui.QColor(*col, int((135 + 90 * pulse) * alpha)), 1.5))
-        p.drawEllipse(QtCore.QPointF(cx, cy), ring_r, ring_r)
+        if style in ('ring','strong'):
+            p.drawEllipse(QtCore.QPointF(cx, cy), ring_r, ring_r)
         # 实心徽标
         p.setPen(QtCore.Qt.PenStyle.NoPen)
         p.setBrush(QtGui.QColor(*col, int(245 * alpha)))
@@ -747,24 +965,6 @@ class CompactView:
         p.setBrush(QtGui.QColor(255, 255, 255, int(190 * alpha)))
         p.drawEllipse(QtCore.QPointF(cx - 1.1, cy - 1.2), 1.15, 1.15)
         p.restore()
-
-    def _paint_dots(self, p, r, alpha):
-        """（已关闭）切换视图时不显示页码小圆点。"""
-        return
-        k = time.monotonic() - self._view_t
-        if k > 1.4:
-            return
-        a = alpha * (1.0 if k < 0.9 else max(0.0, 1 - (k - 0.9) / 0.5))
-        n = len(self.views)
-        cx = r.center().x()
-        y = r.bottom() - 4.5 if r.height() > 30 else r.bottom() - 3
-        for i, v in enumerate(self.views):
-            on = v == self.view
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.text((0.9 if on else 0.3) * a))
-            w = 9 if on else 3.4
-            x = cx + (i - (n - 1) / 2) * 9
-            p.drawRoundedRect(QtCore.QRectF(x - w / 2, y - 1.7, w, 3.4), 1.7, 1.7)
 
     def _paint_subtitle(self, p, r, a):
         """两行字幕：上面日语（小字，较淡），下面中文（大字）；太长时保留结尾（最新的话）。"""
@@ -807,52 +1007,45 @@ class CompactView:
         _ = cy
 
     def _paint_monitor(self, p, r, a):
-        """BrimDeck 风格的系统紧凑读数：CPU / GPU / 内存 / 实时网速。"""
-        st = self.monitor or {}
-        cpu = float(st.get("cpu") or 0.0)
-        gpu = st.get("gpu")
-        mem = float(st.get("mem_pct") or 0.0)
-        down = float(st.get("net_down") or 0.0)
+        from .widgets import fmt_bytes
+        data = self.monitor or {}
+        if self.fx.on('instruments'):
+            self.fx.instruments(p, r.adjusted(15, 0, -10-self._badges_w(), 0), data, a)
+            self._badges(p, r.right()-14, r.center().y(), a)
+            return
+        readings = [("CPU", "cpu"), ("GPU", "gpu"), ("内存", "mem_pct"), ("↓", "net_down")]
+        capacity = max(1, int((r.width() - 14 - self._badges_w()) / 79))
+        if capacity < 4:
+            readings.pop(1)
+            readings = readings[:capacity]
+        x = r.left() + 14
+        p.save()
+        p.setOpacity(p.opacity() * a)
+        for name, key in readings:
+            val = data.get(key)
+            value = "—" if val is None else fmt_bytes(val, True) if key == "net_down" else f"{val:.0f}%"
+            p.setFont(ui_font(10, W.Medium))
+            p.setPen(theme.text2())
+            p.drawText(QtCore.QRectF(x, r.y(), 30, r.height()), Qt.AlignmentFlag.AlignVCenter, name)
+            p.setFont(ui_font(12, W.DemiBold, num=True))
+            p.setPen(theme.accent_text() if key == "net_down" else theme.text())
+            p.drawText(QtCore.QRectF(x + (14 if key == "net_down" else 28), r.y(), 64, r.height()),
+                       Qt.AlignmentFlag.AlignVCenter, value)
+            x += 79
+        p.restore()
+        self._badges(p, r.right() - 14, r.center().y(), a)
 
-        def rate(v: float) -> str:
-            if v >= 1024 * 1024:
-                return f"{v / 1024 / 1024:.1f}M/s"
-            if v >= 1024:
-                return f"{v / 1024:.0f}K/s"
-            return f"{v:.0f}B/s"
+    def _pet_badge_span(self):
+        return 14. * sum(bool(self.badges.get(k)) for k in ('mail', 'wechat', 'qq'))
 
-        cols = [
-            ("CPU", f"{cpu:.0f}%", clamp(cpu / 100.0, 0.0, 1.0), QtGui.QColor("#5AC8FA")),
-            ("GPU", "--" if gpu is None else f"{float(gpu):.0f}%",
-             0.0 if gpu is None else clamp(float(gpu) / 100.0, 0.0, 1.0), QtGui.QColor("#BF5AF2")),
-            ("内存", f"{mem:.0f}%", clamp(mem / 100.0, 0.0, 1.0), QtGui.QColor("#30D158")),
-            ("网速", rate(down), clamp(down / (8 * 1024 * 1024), 0.0, 1.0), QtGui.QColor("#FF9F0A")),
-        ]
-        pad = 16.0
-        gap = 8.0
-        w = (r.width() - pad * 2 - gap * 3) / 4
-        for i, (label, value, frac, color) in enumerate(cols):
-            x = r.x() + pad + i * (w + gap)
-            p.setFont(ui_font(9.5))
-            p.setPen(theme.text2(0.78 * a))
-            p.drawText(QtCore.QRectF(x, r.y() + 5, w, 12),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
-            p.setFont(ui_font(13, W.DemiBold, num=True))
-            p.setPen(theme.text(0.95 * a))
-            p.drawText(QtCore.QRectF(x, r.y() + 15, w, 17),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, value)
-            # 底部液光线：BrimDeck 式细读条
-            br = QtCore.QRectF(x, r.bottom() - 7.5, w, 2.5)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(255, 255, 255, int(26 * a)))
-            p.drawRoundedRect(br, 1.2, 1.2)
-            c = QtGui.QColor(color)
-            c.setAlphaF(a)
-            p.setBrush(c)
-            p.drawRoundedRect(QtCore.QRectF(br.x(), br.y(), max(2.0, br.width() * frac), br.height()), 1.2, 1.2)
+    def pet_offset(self):
+        if not (self.inline and self.inline.primary):
+            return 0.
+        return (18. + self._pet_badge_span()*.5)*smooth(self.inline.morph.x)
 
     def _paint_pet(self, p, r, a):
-        cx, cy = r.center().x(), r.center().y()
+        cx, cy = r.center().x()-self.pet_offset(), r.center().y()
+        travel = 9. if self.inline and self.inline.primary else 24.
         sx, sy = getattr(self, "squash", (1.0, 1.0))
         amount, rel = getattr(self, "press", (0.0, 0.0))
         amount = clamp(amount, 0.0, 1.2)
@@ -862,10 +1055,14 @@ class CompactView:
         self.pet.tilt = amount * (1 - side_w) * 14.0
         p.save()
         p.translate(cx, cy)
-        p.translate(lean * 24.0, 0)            # 明显地偏向没被按的一侧
+        p.translate(lean * travel, 0)            # 明显地偏向没被按的一侧
         p.rotate(lean * 18.0)
         p.scale(sx, sy)                       # 灵动岛被按压时表情一起被压扁
         p.translate(-cx, -cy)
+        if self.fx.on('stories') and not self.near:
+            age = time.monotonic()-self.fx.story_at
+            if 0 <= age <= 3.6 and self.fx.story == 0:
+                p.translate(travel*math.sin(age*math.pi/1.8)*math.sin(age*math.pi/3.6), 0)
         self.pet.paint(p, cx, cy - 1, 1.0, a, self.look, self.near)
         p.restore()
         x = r.right() - 14
@@ -883,68 +1080,114 @@ class CompactView:
                 x -= 13
         return x
 
-    def _paint_idle(self, p, r, a):
-        cy = r.center().y()
-        now = time.localtime()
-        p.setFont(ui_font(15, W.DemiBold, num=True))
-        p.setPen(theme.text(a))
-        txt = time.strftime("%H:%M", now)
-        p.drawText(QtCore.QRectF(r.x() + 18, r.y(), 80, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
-        # 时钟旁补上日期 / 星期，收起态不再只剩一个孤零零的时间
-        tw = QtGui.QFontMetrics(p.font()).horizontalAdvance(txt)
-        wd = "一二三四五六日"[now.tm_wday]
-        p.setFont(ui_font(11, W.Medium))
-        p.setPen(theme.text3(a))
-        p.drawText(QtCore.QRectF(r.x() + 26 + tw, r.y(), 90, r.height()),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   f"{now.tm_mon}/{now.tm_mday} 周{wd}")
-        x = r.right() - 16
-        x = self._badges(p, x, cy, a) - 4
-        if self.weather:
-            glyph, temp = self.weather[0], self.weather[1]
-            fam = self.weather[2] if len(self.weather) > 2 else None
-            p.setFont(ui_font(13, W.Medium, num=True))
-            p.setPen(theme.text2(a))
-            fm = QtGui.QFontMetrics(p.font())
-            tw = fm.horizontalAdvance(temp)
-            p.drawText(QtCore.QRectF(x - tw, r.y(), tw + 2, r.height()), Qt.AlignmentFlag.AlignVCenter, temp)
-            f = icon_font(13)
-            if fam:
-                f.setFamilies([fam, "Segoe Fluent Icons", "Segoe UI Symbol"])
-            p.setFont(f)
-            p.drawText(QtCore.QRectF(x - tw - 22, r.y(), 20, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
+    def _deck(self, p, r, scene, a):
+        cells = deck.layout(self, scene, r)
+        self._deck_center = r.center()
+        self.weather_rect = cells.get('weather')
+        self.pet_rect = cells.get('pet')
+        self.work_rect = cells.get('jobs')
+        self.lyric_rect = cells.get('lyrics')
+        now = time.monotonic()
+        for key, box in cells.items():
+            if key == 'date' and scene == 'idle' and self.inline and self.inline.primary:
+                fade = smooth(self.inline.morph.x)
+                if fade < 1.:
+                    deck.widget(p, key, box, self, now, a*(1.-fade))
+                self.inline.paint_slot(p, box, a)
+            elif key not in ('lyrics','cover','play','bars'):
+                deck.widget(p, key, box, self, now, a)
+        self._badges(p, r.right()-10, r.center().y(), a)
+        return cells
 
-    def _paint_media(self, p, r, a):
+    def _paint_idle(self, p, r, a):
+        self._deck(p, r, 'idle', a)
+
+    def _paint_media(self, p, r, a, content=1.):
         cy = r.center().y()
         x = r.x() + 6
         now = time.monotonic()
-        beat = self._step_beat(self._peak, now)
-        cr = QtCore.QRectF(x + 2, cy - 13, 26, 26)
-        p.setOpacity(a)
+        playing = self.playing()
+        lit = playing and self.fx.on('music')
+        bands = self.spectrum.read() if self.spectrum and playing and self.fx.on('spectrum') else None
+        self.fx.bands = bands
+        peak = bands[0] if bands else self._peak
+        dt = clamp(now-self._energy_at, 0., .12)
+        self._energy_at = now
+        self.fx.energy += ((peak if lit else 0.)-self.fx.energy)*(1.-math.exp(-dt*4.))
+        ink = self.light.ink() if self.fx.on('art') else theme.accent_text()
+        if self.fx.on('rail') and not (self.inline and self.inline.primary and self.inline.rail):
+            aurora.progress(p, r, self.media_pos(), self.media.get('duration'), ink, a*(.76 if playing else .5))
+        if not playing:
+            cr = QtCore.QRectF(x+4, cy-16, 32, 32)
+            self.cover_rect = cr
+            self._cover_art(p, r, cr, now, a)
+            right = self._badges(p, r.right()-14, cy, a)-4 if any(self.badges.values()) else r.right()-8
+            self.play_rect = QtCore.QRectF(right-28, cy-14, 28, 28)
+            self._paint_paused(p, cr, self.play_rect, a, ink, content)
+            if self.media.get('can_toggle') is False:self.play_rect=None
+            return
+        cells = self._deck(p, r, 'music', a)
+        if self.inline and self.inline.primary and not self.inline.extra and 'bars' not in cells:
+            # 窗口压缩到布局剔除频谱时，仅从正文借位，不覆盖播放键。
+            text_box = cells['lyrics']
+            if text_box.width() >= 60:
+                cells['bars'] = QtCore.QRectF(text_box.right()-26, r.y(), 26, r.height())
+                text_box.setRight(text_box.right()-35)
+        self.cover_rect = self.play_rect = None
+        if 'cover' in cells:
+            size = min(32., max(26., r.height()-16))
+            cr = QtCore.QRectF(0, 0, size, size)
+            cr.moveCenter(cells['cover'].center())
+            self.cover_rect = cr
+            self._cover_art(p, r, cr, now, a)
+        if 'play' in cells and self.media.get('can_toggle',True):
+            self.play_rect = QtCore.QRectF(cells['play'].x(), cy-14, 28, 28)
+            self._play_control(p, self.play_rect, ink, a)
+        if 'bars' in cells:
+            self._spectrum(p, cells['bars'].x(), cy, now, peak, bands, lit, ink, a*content)
+        box = cells['lyrics']
+        if self.music_modules[:4] == ['cover','lyrics','bars','play'] and 'bars' in cells and 'play' in cells:
+            # 让两行歌词、显示器名及日冕的最高点共享同一条光学中轴。保留两侧控件的安全距离。
+            axis=r.center().x()
+            span=min(axis-box.left(),box.right()-axis)
+            if span>=65:
+                box.setLeft(axis-span);box.setRight(axis+span)
+        if box.width() > 12:
+            self._lyric_content(p, box, now, a*content, ink)
+
+    def _cover_art(self, p, r, cr, now, a):
+        change = (ease_out((now-self._cover_at)/.3) if self.fx.on('art') and not Motion.reduced
+                  and self._old_cover is not None else 1.)
+        p.save()
+        p.translate(self.fx.parallax*1.1)
+        if self.fx.on('touch') and self.near:
+            rel = r.center()+self.look-cr.center()
+            strength = clamp(1.-math.hypot(rel.x(), rel.y())/46, 0., 1.)
+            p.translate(cr.center())
+            p.rotate(rel.x()*.32*strength)
+            p.scale(1+.055*strength, 1+.055*strength)
+            p.translate(-cr.center())
+        if change < 1:
+            p.setOpacity(a*(1-change))
+            p.drawPixmap(cr.adjusted(change*2, change*2, -change*2, -change*2).toRect(), self._old_cover)
+        else:
+            self._old_cover = None
+        p.setOpacity(a*change)
         if self.cover is not None:
-            p.drawPixmap(cr.toRect(), self.cover)
+            p.drawPixmap(cr.translated(0, (1.-change)*5).toRect(), self.cover)
         else:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.card(1.4))
             p.drawRoundedRect(cr, 7, 7)
             p.setFont(icon_font(13))
-            p.setPen(theme.text(0.8))
+            p.setPen(theme.text(.8))
             p.drawText(cr, Qt.AlignmentFlag.AlignCenter, G.MUSIC)
-        p.setOpacity(1.0)
-        if beat > 0.02:
-            p.save()
-            ring = QtGui.QColor(theme.accent)
-            ring.setAlphaF(clamp(a * 0.62 * beat, 0.0, 1.0))
-            p.setPen(QtGui.QPen(ring, 1.2 + 0.9 * beat))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            pad = 2.0 + 2.2 * beat
-            p.drawRoundedRect(cr.adjusted(-pad, -pad, pad, pad), 7.0 + pad, 7.0 + pad)
-            p.restore()
-        # 最右侧：播放 / 暂停键（收起时也能直接点）；左边是音频律动条（跟随系统输出峰值）
-        right = self._badges(p, r.right() - 14, cy, a) - 4 if any(self.badges.values()) else r.right() - 8
-        pr = QtCore.QRectF(right - 28, cy - 14, 28, 28)
-        self.play_rect = pr
+        p.restore()
+
+    def _play_control(self, p, pr, ink, a):
         hov = self.play_hover
+        if hov > .01 and self.fx.on('touch'):
+            flow.pool(p, pr.center(), 24, ink, a*hov*.21)
         if hov > 0.01:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(theme.hover() if hasattr(theme, "hover") else theme.card(1.2))
@@ -954,295 +1197,141 @@ class CompactView:
         p.setFont(icon_font(14))
         p.setPen(theme.text(a))
         p.drawText(pr, Qt.AlignmentFlag.AlignCenter, G.PAUSE if self.media.get("playing") else G.PLAY)
-        bars_w = 26
-        bx = pr.left() - 6 - bars_w
+
+    def _spectrum(self, p, bx, cy, now, peak, bands, lit, ink, a):
         t = now
-        pk = clamp(self._peak * 1.6, 0, 1)
+        pk = clamp(peak*1.6, 0, 1) if lit else 0.
         for i in range(4):
-            target = (0.16 + pk * (0.55 + 0.45 * math.sin(t * (7.3 + i * 2.1) + i * 1.7) ** 2)) * (0.78 + 0.42 * beat)
-            self._bars[i] += (target - self._bars[i]) * 0.35
+            target = (0.16 + pk * (0.55 + 0.45 * math.sin(t * (7.3 + i * 2.1) + i * 1.7) ** 2)) * (.8 + .22*self.fx.energy)
+            if bands:
+                target = .035+bands[i]*.94
+            self._bars[i] += (target-self._bars[i])*(.52 if target > self._bars[i] else .18)
+            if self.inline and self.inline.primary:
+                continue
             h = 4 + 14 * self._bars[i]
             br = QtCore.QRectF(bx + i * 7, cy - h / 2, 3.6, h)
-            c = theme.text(0.85 * a)
+            c = flow.alpha(flow.mix(theme.text(), ink, .25+.5*pk), .87*a)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(c)
             p.drawRoundedRect(br, 1.8, 1.8)
-        if beat > 0.03:
-            p.save()
-            edge = QtGui.QColor(theme.accent)
-            edge.setAlphaF(clamp(a * 0.42 * beat, 0.0, 1.0))
-            p.setPen(QtGui.QPen(edge, 1.0 + 0.6 * beat))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), max(4.0, (r.height() - 3.0) / 2.0), max(4.0, (r.height() - 3.0) / 2.0))
-            p.restore()
-        # 中间：当前歌词 / 间奏预告 / 标题 · 歌手
-        tx = cr.right() + 10
-        tw = bx - 10 - tx
-        pos = self.media_pos() + self.lyric_offset_ms / 1000.0
-        title_text = (self.media.get("title") or "").strip()
-        is_playing = self.playing()
-        if is_playing and self.lyrics and self.media.get("title"):
-            idx, line, tr = self.lyrics.at(pos)
-        else:
-            idx, line, tr = -1, "", ""
-        has_lyrics = bool(is_playing and self.lyrics and self.lyrics.times)
-        status_text = ""
-        preview_mode = False
-        next_line = ""
-        next_in = None
-        if not is_playing:
-            # 暂停 / 已停止：不显示歌词、间奏预告或倒计时，只保留标题。
-            line, tr, status_text = "", "", ""
-        elif has_lyrics:
-            if idx < 0:
-                # 歌曲开头、第一句尚未到时：显示前奏倒计时/预告
-                next_line = self.lyrics.lines[0] if self.lyrics.lines else ""
-                next_in = max(0.0, self.lyrics.times[0] - pos)
-                if next_in > 0.0:
-                    preview_mode = True
-                    line, tr = "", ""
-            elif not (line or "").strip():
-                # 只有时间轴上明确给出的空歌词行才算间奏；
-                # 正常歌词行无论持续多久都不会被中途切成间奏，避免长句歌词突然消失。
-                j = idx + 1
-                while j < len(self.lyrics.times) and not (self.lyrics.lines[j] or "").strip():
-                    j += 1
-                if j < len(self.lyrics.times):
-                    next_line = self.lyrics.lines[j]
-                    next_in = max(0.0, self.lyrics.times[j] - pos)
-                preview_mode = True
-                line, tr = "", ""
-        else:
-            # 还没有歌词时不显示歌名占位（旧版会闪成“歌名 · 歌手”空白行）
-            if self._lyr_state == "loading":
-                status_text = "歌词同步中…"
-            elif self._lyr_state == "error":
-                status_text = "歌词加载失败，稍后重试"
-            else:
-                status_text = "暂无歌词"
-            preview_mode = True
-            line, tr = "", ""
-            next_line, next_in = "", None
-        if not is_playing:
-            disp, show_preview_text = -1, False
-            cur_text = title_text
-        elif preview_mode:
-            disp = 10000 + int(idx) if idx >= 0 else 10000
-            show_preview_text = bool(next_line and next_in is not None and next_in <= 1.0)
-            cur_text = next_line if show_preview_text else ""
-        elif line:
-            disp, show_preview_text = idx, False
-            cur_text = line
-        else:
-            disp, show_preview_text = -1, False
-            cur_text = title_text
-        if disp != self._lyr_idx:
-            if self._lyr_idx != -2:
-                self._lyr_prev = self._lyr_cur
-            elif self._lyr_prev != " ":
-                self._lyr_prev = ""
-            self._lyr_idx, self._lyr_t = disp, now
-            if preview_mode:
-                target = self._lyric_width_for(next_line if show_preview_text else "", "")
-                if not show_preview_text:
-                    target = max(target, 360.0 if has_lyrics else 300.0)
-            elif line:
-                target = self._lyric_width_for(line, tr if self.lyric_translation else "")
-            else:
-                target = 300.0
-            self._lyr_w_from = self._lyr_anim_w or self._lyr_w
-            self._lyr_w_to = target
-            self._lyr_w_t = now
-        self._lyr_cur = cur_text
-        cur_tr = tr if (line and self.lyric_translation) else ""
-        if cur_tr != self._lyr_tr_cur:
-            self._lyr_tr_prev = self._lyr_tr_cur
-            self._lyr_tr_cur = cur_tr
-            self._lyr_tr_t = now
-        k_raw = clamp((now - self._lyr_t) / 0.42, 0.0, 1.0)
-        k = self._ease_back(k_raw)
-        kf = ease_out(k_raw)
-        lyric_px = self.lyric_px if line else 13
-        main_font = ui_font(lyric_px, W.Medium)
-        p.setFont(main_font)
-        fm, full, prefix = _text_metrics(cur_text, lyric_px)
-        rise = 9.0 * lyric_px / 13.0
-        show_tr = bool(cur_tr)
-        tr_px = max(9, int(round(lyric_px * 0.68)))
-        tr_font = ui_font(tr_px, W.Normal)
-        tr_fm = ui_metrics(tr_px, W.Normal)
-        top_off = (r.height() - fm.height() - tr_fm.height()) / 2.0 if show_tr else 0.0
-        main_h = float(fm.height()) if show_tr else r.height()
-        tr_y = r.y() + top_off + fm.height() - 4.0
+        if self.inline and self.inline.primary:
+            self.inline.paint_slot(p, QtCore.QRectF(bx,cy-15,26,30),a,self._bars,
+                                   flow.mix(theme.text(),ink,.25+.5*pk))
+
+    def _lyric_content(self, p, box, now, a, ink):
         p.save()
-        p.setClipRect(QtCore.QRectF(tx, r.y(), tw, r.height()))
-        # 旧行：上移、淡出、轻微缩小
-        if (k_raw < 1.0 and self._lyr_prev and self._lyr_prev != cur_text
-                and not (preview_mode and not show_preview_text and has_lyrics)):
+        p.setClipRect(box, Qt.ClipOperation.IntersectClip)
+        pos = self.media_pos()+self.lyric_offset_ms/1000.
+        idx, line, _ = self.lyrics.at(pos) if self.lyrics and self.playing() else (-1, "", "")
+        if idx != self._lyr_idx:
+            self._lyr_prev = self._lyr_idx if self._lyr_idx >= 0 and idx == self._lyr_idx+1 else None
+            # 预告行已在原位，开唱时接管它而不是再从透明滑入一次。
+            self._lyr_idx = idx
+            self._lyr_t = now - 1. if self._preview == idx else now
+            self._preview = None
+        if not line:
+            self._paint_break(p, box, idx, pos, now, a, ink)
+        else:
+            # 从展开态回到当前句或拖动进度时不补演中间的换句动效。
+            duration = flow.transition(self.lyrics, idx)
+            elapsed = now-self._lyr_t
+            k = 1. if not self.fx.on("transition") or pos-self.lyrics.times[idx] > duration else ease_out(elapsed/duration)
+            if self._lyr_prev is not None and k < 1. and self.lyrics.lines[self._lyr_prev]:
+                self._paint_pair(p, box.translated(0, -6*k), self._lyr_prev, pos, ink, a*(1-k)**2, 1.)
+            delay = min(.06, duration*.23)
+            sub = 1. if k >= 1 else ease_out((elapsed-delay)/(duration-delay))
+            self._paint_pair(p, box.translated(0, 7*(1-k)), idx, pos, ink, a*k, sub)
+        p.restore()
+
+    def _paint_pair(self, p, box, idx, pos, ink, opacity, sub):
+        tr = self.lyrics.trans[idx] if self.lyric_translation else ""
+        th = ui_metrics(self.translation_px).height()+1 if tr else 0
+        swap = bool(tr and cfg.get('hub.swap'))
+        ink = theme.detail('lyric',ink)
+        main = box.adjusted(0, th, 0, 0) if swap else box.adjusted(0, 0, 0, -th)
+        flow.draw_line(p, main, self.lyrics, idx, pos, self.lyric_px, ink,
+                       karaoke=self.lyric_karaoke, opacity=opacity, animate=self.fx.on("music"))
+        if tr:
+            fm = ui_metrics(self.translation_px)
+            y = box.top() if swap else main.center().y()+ui_metrics(self.lyric_px, W.DemiBold).height()/2+1
+            p.setFont(ui_font(self.translation_px))
+            p.setPen(theme.text(.81*opacity*sub))
+            p.drawText(QtCore.QRectF(box.x(), y+2*(1-sub), box.width(), th), Qt.AlignmentFlag.AlignCenter,
+                       fm.elidedText(tr, Qt.TextElideMode.ElideRight, int(box.width()-2)))
+
+    def _paint_paused(self, p, cover, button, a, ink, content):
+        # 书签态：暂停后不保留歌词字号和频谱的占位，位置数据继续可读。
+        x, cy = cover.right()+10, button.center().y()
+        w = button.left()-x-7
+        p.save()
+        p.setOpacity(a)
+        if w > 14:
             p.save()
-            cx0, cy0 = tx + tw / 2.0, r.center().y()
-            p.translate(cx0, cy0 - rise * kf)
-            p.scale(1.0 - 0.05 * kf, 1.0 - 0.05 * kf)
-            p.translate(-cx0, -cy0)
-            p.setFont(main_font)
-            p.setPen(theme.text(a * (1.0 - kf) * 0.8))
-            p.drawText(QtCore.QRectF(tx, r.y() + top_off, tw, main_h),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
-                       fm.elidedText(self._lyr_prev, Qt.TextElideMode.ElideRight, int(tw)))
+            p.setOpacity(a*content)
+            p.translate(0, 4*(1-content))
+            sub = self.media.get('artist') or self.media.get('app_name') or '已暂停'
+            for label, px, weight, dy, tone in ((self.media['title'], 13, W.DemiBold, -8, theme.text()),
+                                                 (sub, 10, W.Normal, 7, theme.text(.71))):
+                p.setFont(ui_font(px, weight))
+                p.setPen(tone)
+                p.drawText(QtCore.QRectF(x, cy+dy-9, w, 18), Qt.AlignmentFlag.AlignVCenter,
+                           ui_metrics(px, weight).elidedText(label, Qt.TextElideMode.ElideRight, int(w)))
             p.restore()
-        if preview_mode:
-            if show_preview_text and next_line:
-                ink = clamp(1.0 - (next_in or 0.0), 0.0, 1.0)
-                p.setFont(main_font)
-                p.setPen(theme.text(a * (0.20 + 0.58 * ink)))
-                p.drawText(QtCore.QRectF(tx, r.y() - rise * 0.35 * (1.0 - ink), tw, r.height()),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
-                           fm.elidedText(next_line, Qt.TextElideMode.ElideRight, int(tw)))
-            else:
-                cyv = r.center().y()
-                if has_lyrics:
-                    count_txt = f"间奏 · 下一句 {int(math.ceil(next_in or 0.0))}s" if next_line else "间奏"
-                else:
-                    count_txt = status_text or "暂无歌词"
-                p.setFont(ui_font(10.5, W.Normal))
-                cfm = QtGui.QFontMetrics(p.font())
-                cw = float(cfm.horizontalAdvance(count_txt))
-                total = 34.0 + 10.0 + cw
-                left = tx + (tw - total) / 2.0
-                for di in range(3):
-                    ph = (now * 1.9 + di * 0.22) % 1.0
-                    pulse = math.sin(math.pi * ph) ** 2
-                    rad = 1.8 + 1.4 * pulse
-                    col = QtGui.QColor(theme.accent)
-                    col.setAlphaF(clamp(a * (0.45 + 0.55 * pulse), 0.0, 1.0))
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(col)
-                    p.drawEllipse(QtCore.QPointF(left + di * 12.0, cyv), rad, rad)
-                p.setPen(theme.text(a * 0.58))
-                p.drawText(QtCore.QRectF(left + 44.0, r.y(), cw + 8.0, r.height()),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, count_txt)
+        if self.media.get('can_toggle') is False:
             p.restore()
             return
-        # 新行：弹性滑入 + 轻微放大
-        sliding = bool(self._lyr_prev and self._lyr_prev != cur_text)
-        if sliding:
-            p.save()
-            cx0, cy0 = tx + tw / 2.0, r.center().y()
-            p.translate(cx0, cy0 + rise * (1.0 - k))
-            sk = 0.97 + 0.03 * clamp(k, 0.0, 1.25)
-            p.scale(sk, sk)
-            p.translate(-cx0, -cy0)
-        base_alpha = kf if sliding else 1.0
-        if line and full <= tw:
-            rr = QtCore.QRectF(tx, r.y() + top_off, tw, main_h)
-            if self.lyric_karaoke and self.lyrics:
-                cprog = None
-                try:
-                    t0 = self.lyrics.times[idx]
-                    t1 = self.lyrics.times[idx + 1] if idx + 1 < len(self.lyrics.times) else t0 + 6.0
-                    pfrac = clamp((pos - t0) / max(0.2, t1 - t0), 0.0, 1.0)
-                    cp_fn = getattr(self.lyrics, "char_progress", None)
-                    if cp_fn is not None:
-                        cprog = cp_fn(idx, pos)
-                except Exception:
-                    pfrac = 0.0
-                n = max(1, len(cur_text))
-                if not cprog or len(cprog) != len(cur_text):
-                    cprog = [clamp((pfrac - ci / n) * n, 0.0, 1.0) for ci in range(len(cur_text))]
-                x0 = tx + (tw - full) / 2.0
-                accent = QtGui.QColor(theme.accent)
-                base = QtGui.QColor(theme.text(1.0))
-                p.setFont(main_font)
-                for ci, ch0 in enumerate(cur_text):
-                    cw = prefix[ci + 1] - prefix[ci]
-                    cp = cprog[ci]
-                    col = QtGui.QColor(
-                        int(base.red() + (accent.red() - base.red()) * cp),
-                        int(base.green() + (accent.green() - base.green()) * cp),
-                        int(base.blue() + (accent.blue() - base.blue()) * cp))
-                    col.setAlphaF(clamp(a * base_alpha, 0.0, 1.0))
-                    env = math.sin(math.pi * cp) if 0.0 < cp < 1.0 else 0.0
-                    cxp = x0 + prefix[ci] + cw / 2.0
-                    p.save()
-                    p.translate(cxp, rr.center().y() - 1.6 * env)
-                    sc = 1.0 + 0.028 * env
-                    p.scale(sc, sc)
-                    p.translate(-cxp, -rr.center().y())
-                    if env > 0.04:
-                        gc = QtGui.QColor(theme.accent)
-                        gc.setAlphaF(clamp(0.20 * a * base_alpha * env, 0.0, 1.0))
-                        p.setPen(gc)
-                        for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                            p.drawText(QtCore.QRectF(x0 + prefix[ci] + ox, rr.y() + oy, cw + 2, rr.height()),
-                                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, ch0)
-                    p.setPen(col)
-                    p.drawText(QtCore.QRectF(x0 + prefix[ci], rr.y(), cw + 2, rr.height()),
-                               Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, ch0)
-                    p.restore()
-            else:
-                p.setPen(theme.text(a * base_alpha))
-                p.drawText(rr, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter, cur_text)
-        elif line:
-            gap = 40
-            period = (full + gap) / 34.0
-            t_roll = now - self._lyr_t
-            ph = t_roll % (period + 2.0)
-            off = 0.0 if ph < 2.0 else (ph - 2.0) * 34.0
-            p.setPen(theme.text(a * base_alpha))
-            for kk in (0, 1):
-                p.drawText(QtCore.QRectF(tx - off + kk * (full + gap), r.y() + top_off, full + 4, main_h),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, cur_text)
-            if self.lyric_karaoke and self.lyrics:
-                try:
-                    t0 = self.lyrics.times[idx]
-                    t1 = self.lyrics.times[idx + 1] if idx + 1 < len(self.lyrics.times) else t0 + 6.0
-                    frac = clamp((pos - t0) / max(0.2, t1 - t0), 0.0, 1.0)
-                    p.save()
-                    p.setClipRect(QtCore.QRectF(tx, r.y() + top_off, tw * frac, main_h))
-                    p.setPen(theme.accent)
-                    for kk in (0, 1):
-                        p.drawText(QtCore.QRectF(tx - off + kk * (full + gap), r.y() + top_off, full + 4, main_h),
-                                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, cur_text)
-                    p.restore()
-                except Exception:
-                    pass
-        else:
-            p.setPen(theme.text(a * base_alpha))
-            p.drawText(QtCore.QRectF(tx, r.y(), tw, r.height()),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                       fm.elidedText(cur_text, Qt.TextElideMode.ElideRight, int(tw)))
-        # 翻译行：延迟淡入 + 从下方擦除；旧翻译先轻轻上移淡出
-        if show_tr:
-            wt = clamp((now - self._lyr_tr_t) / 0.26, 0.0, 1.0)
-            we = ease_out(wt)
-            p.setFont(tr_font)
-            if self._lyr_tr_prev and self._lyr_tr_prev != cur_tr and wt < 1.0:
-                p.setPen(theme.text(a * 0.30 * base_alpha * (1.0 - we)))
-                p.drawText(QtCore.QRectF(tx, tr_y - 3.0 * we, tw, tr_fm.height() + 2),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
-                           tr_fm.elidedText(self._lyr_tr_prev, Qt.TextElideMode.ElideRight, int(tw)))
-            p.save()
-            reveal_h = max(1.0, we * (tr_fm.height() + 2.0))
-            p.setClipRect(QtCore.QRectF(tx, tr_y + (tr_fm.height() + 2.0 - reveal_h), tw, reveal_h))
-            p.setPen(theme.text(a * 0.58 * base_alpha * (0.55 + 0.45 * we)))
-            p.drawText(QtCore.QRectF(tx, tr_y + 4.0 * (1.0 - we), tw, tr_fm.height() + 2),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
-                       tr_fm.elidedText(cur_tr, Qt.TextElideMode.ElideRight, int(tw)))
-            p.restore()
-        if sliding:
-            p.restore()
+        p.setPen(aurora.pen(flow.alpha(ink, .26+.36*self.play_hover)))
+        p.setBrush(flow.alpha(ink, .13+.16*self.play_hover))
+        p.drawEllipse(button.adjusted(1, 1, -1, -1))
+        p.translate(button.center())
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ink)
+        tri = QtGui.QPainterPath(QtCore.QPointF(-3.3, -4.6))
+        tri.quadTo(-3.3, -6.1, -2., -5.25)
+        tri.lineTo(5., -.9)
+        tri.quadTo(6.4, 0., 5., .9)
+        tri.lineTo(-2., 5.25)
+        tri.quadTo(-3.3, 6.1, -3.3, 4.6)
+        tri.closeSubpath()
+        p.drawPath(tri)
         p.restore()
+
+    def _paint_break(self, p, box, idx, pos, now, a, ink):
+        self._preview = None
+        if self.lyrics:
+            j = idx+1
+            while j < len(self.lyrics.lines) and not self.lyrics.lines[j]:
+                j += 1
+            left, span = None, 0.
+            if j < len(self.lyrics.lines):
+                left = self.lyrics.times[j]-pos
+                span = self.lyrics.times[j]-(self.lyrics.times[idx] if idx >= 0 else 0.)
+                if left < 1. and self.fx.on('transition'):
+                    self._preview = j
+                    k = smooth((1.-left)/.75)
+                    self._paint_pair(p, box, j, pos, ink, a*k*.86, k)
+                    a *= 1-k
+            label = '尾奏' if left is None else '前奏' if idx < 0 else '间奏'
+            aurora.interlude(p, box, ink, left, span, label, a, self.fx.on('music'))
+            return
+        message = {'loading':'正在同步歌词', 'error':self.media.get('title')}.get(self._lyr_state) or self.media.get('title') or '暂无歌词'
+        p.setFont(ui_font(12, W.Medium))
+        p.setPen(theme.text(a*.76))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter,
+                   ui_metrics(12, W.Medium).elidedText(message, Qt.TextElideMode.ElideRight, int(box.width())))
 
     def _paint_activity(self, p, r, a):
         act = self.activity or {}
         cy = r.center().y()
         t = act.get("type")
-        enter = ease_out((time.monotonic() - act.get("start", 0)) / 0.35)
+        effects = self.fx.on("alerts")
+        elapsed = time.monotonic()-act.get("start", 0)
+        enter = ease_out(elapsed/.32) if effects else 1.
         color = act.get("color")
         # 左侧图标圆
         d = 26
         cr = QtCore.QRectF(r.x() + 9, cy - d / 2, d, d)
-        if color is not None:
+        if color is not None and not (effects and act.get("cue") == "mail"):
             c = QtGui.QColor(color)
             c.setAlphaF(a)
             p.setPen(Qt.PenStyle.NoPen)
@@ -1252,7 +1341,9 @@ class CompactView:
         else:
             p.setPen(theme.text(a))
         img = act.get("icon")
-        if isinstance(img, QtGui.QPixmap):
+        if effects and aurora.activity_icon(p, cr, act, elapsed, a):
+            pass
+        elif isinstance(img, QtGui.QPixmap):
             p.setOpacity(a)
             p.drawPixmap(cr.toRect(), img)
             p.setOpacity(1)
@@ -1266,12 +1357,12 @@ class CompactView:
             dt = clamp(now - (self._act_frame_t or now), 0.0, 0.05)
             self._act_frame_t = now
             # 帧率无关的指数缓动：连续调音量时滑条会顺滑追随目标，而不是瞬间跳变。
-            k = 1.0 - math.exp(-dt * 15.0)
+            k = 1.0 - math.exp(-dt * 15.0) if effects else 1.
             self._act_val += (v_target - self._act_val) * k
             v = clamp(self._act_val, 0.0, 1.0)
             bw = r.right() - 52 - x
             pulse = clamp(1.0 - (now - self._act_change_t) / 0.55, 0.0, 1.0) if self._act_change_t else 0.0
-            pulse = pulse * pulse * (3.0 - 2.0 * pulse)
+            pulse = pulse * pulse * (3.0 - 2.0 * pulse) if effects else 0.
             th = 6.0 + 0.8 * pulse
             track = QtCore.QRectF(x, cy - th / 2.0, bw, th)
             p.setPen(Qt.PenStyle.NoPen)
@@ -1281,6 +1372,9 @@ class CompactView:
             # 填充条用主题强调色做柔和渐变 + 头部微光，变化时带回弹式光晕。
             fill = theme.text(a)
             acc = theme.accent
+            if effects and t == 'brightness':
+                fill = flow.alpha(QtGui.QColor('#86c7ff'), a)
+                acc = flow.mix(fill, QtGui.QColor('#ffd482'), v)
             grad = QtGui.QLinearGradient(x, 0, x + max(fill_w, 1.0), 0)
             grad.setColorAt(0.0, fill)
             grad.setColorAt(1.0, QtGui.QColor(acc.red(), acc.green(), acc.blue(), fill.alpha()))

@@ -3,8 +3,7 @@
 
 - 账户列表首次自动从 Thunderbird 的 prefs.js 读取（只有服务器和用户名，Thunderbird 不保存可读的密码），
   写入 config.json → mail.imap，每个账户需要你自己填入授权码 / 应用专用密码（password）后才会检查；
-- Thunderbird 正在运行时不检查（由 Thunderbird 自己的通知负责，避免重复提醒）；
-- 只统计数量，不读取邮件内容。
+- 独立只读连接，优先服务器 IDLE 推送，不支持时用短轮询；不取正文或改变已读状态。
 """
 from __future__ import annotations
 
@@ -17,12 +16,12 @@ import socket
 import ssl
 import struct
 import time
-import traceback
 
 import psutil
 from PySide6 import QtCore
 
-from ..core.bg import run_bg, ui
+from ..core.bg import init, run_bg
+from .mail_idle import InboxWorker
 from ..core.config import cfg
 from ..core.secret import unprotect
 from .notify import thunderbird_profile
@@ -204,58 +203,82 @@ def thunderbird_running() -> bool:
 
 
 class MailCheckService(QtCore.QObject):
+    _report = QtCore.Signal(object, object)
     new_mail = QtCore.Signal(str, int)        # 账户, 新邮件数
     new_mail_detail = QtCore.Signal(dict)     # 账户/发件人/主题/新邮件数
     checked = QtCore.Signal(dict)             # 本轮检查结果（后台完成后回到主线程）
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        ui(lambda: None)
-        self._known: dict[str, set] = {}
-        self._busy = False
-        self._timer = QtCore.QTimer(self)
-        self._timer.timeout.connect(self.check)
+        init()
+        self._known = {}
+        self._workers = {}
+        self._stopped = False
+        self._report.connect(self._receive, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._timer = QtCore.QTimer(self, interval=15000, timeout=self._reconcile)
 
     def start(self):
-        if not cfg.get("mail.imap"):
+        self._stopped = False
+        if cfg.get("mail.import_thunderbird",False) and not cfg.get("mail.imap"):
             accts = thunderbird_accounts()
             if accts:
                 cfg.set("mail.imap", accts)
-        # 及时提醒：默认 15 秒轮询；旧配置若仍是 120 等大值，也限制在 60 秒内
-        sec = max(10, min(60, int(cfg.get("mail.interval_s") or 15)))
-        self._timer.start(sec * 1000)
-        QtCore.QTimer.singleShot(3500, self.check)
+        self._timer.start()  # 仅同步账户变更，不负责新邮件检测
+        self._reconcile()
 
     def stop(self):
+        self._stopped = True
         self._timer.stop()
-
-    def _accounts(self) -> list[dict]:
-        out = []
-        for a in (cfg.get("mail.imap") or []):
-            if not isinstance(a, dict) or not a.get("enabled", True):
-                continue
-            pwd = a.get("password") or ""
-            if not pwd and a.get("password_enc"):
-                try:
-                    pwd = unprotect(str(a.get("password_enc")))
-                except Exception:  # noqa: BLE001
-                    pwd = ""
-            if not pwd:
-                continue
-            b = dict(a)
-            b["password"] = pwd
-            out.append(b)
-        return out
+        for worker in self._workers.values():
+            worker.stop()
+        self._workers.clear()
 
     def check(self):
-        accts = self._accounts()
-        if self._busy:
+        self._reconcile(manual=True)
+
+    def _reconcile(self, manual=False):
+        if self._stopped:
             return
-        if not accts:
+        accounts = {}
+        for a in cfg.get('mail.imap') or []:
+            if not isinstance(a, dict) or not a.get('enabled', True) or not a.get('user') or not a.get('host'):
+                continue
+            if not isinstance(a['user'], str) or not isinstance(a['host'], str):
+                continue
+            if a.get('password_enc') or a.get('password'):
+                accounts[(a['user'].casefold(), a['host'].casefold())] = dict(a)
+        # 旧版默认 15 秒；仅无推送时回退到最多 5 秒，复用连接而非循环登录。
+        try:
+            interval = max(3, min(5, int(cfg.get('mail.interval_s') or 5)))
+        except (TypeError, ValueError, OverflowError):
+            interval = 5
+        for key, worker in list(self._workers.items()):
+            if worker.account != accounts.get(key) or not worker.is_alive():
+                worker.stop()
+                self._workers.pop(key)
+                if key not in accounts:
+                    self._known.pop(key, None)
+        for key, account in accounts.items():
+            if key in self._workers:
+                self._workers[key].interval = interval
+                if manual:
+                    self._workers[key].wake.set()
+                continue
+            worker = InboxWorker(key, account, self._known.get(key), self._report.emit, self._connect,
+                                 self._read_unseen, interval)
+            self._workers[key] = worker
+            worker.start()
+        if manual and not accounts:
             self.checked.emit({"results": [], "empty": True, "time": time.time()})
+
+    def _receive(self, worker, result):
+        if self._stopped or self._workers.get(worker.key) is not worker:
             return
-        self._busy = True
-        run_bg(self._check_all, accts, on_done=self._done, on_error=self._check_failed)
+        uids, meta, error, idle, baseline = result
+        if baseline:
+            self._known.pop(worker.key, None)
+        account = worker.account
+        self._done([(account['user'], account['host'], uids, meta, error)], None, idle=idle)
 
     @staticmethod
     def _decode_header(value) -> str:
@@ -267,48 +290,67 @@ class MailCheckService(QtCore.QObject):
             return str(value).strip()
 
     @staticmethod
-    def _read_unseen(m: imaplib.IMAP4_SSL, a: dict):
-        try:
-            m.login(a["user"], a["password"])
-            # 部分服务商（163）要求先发送客户端 ID
+    def _read_unseen(m, previous):
+        for name in ('EXISTS', 'RECENT', 'EXPUNGE', 'FETCH'):
+            m.untagged_responses.pop(name, None)
+        typ, data = m.uid('search', None, 'UNSEEN')
+        if typ != 'OK' or not data or data[0] is None:
+            raise imaplib.IMAP4.abort('UID SEARCH failed')
+        uids = set(data[0].split())
+        fresh = uids-previous if previous is not None else set()
+        meta = {}
+        # 批量到达只抓最新一封的头；其余用总数表示，不能让旧邮件覆盖新提醒。
+        if fresh:
+            uid = max(fresh, key=int)
             try:
-                imaplib.Commands.setdefault("ID", ("AUTH", "SELECTED", "NONAUTH"))
-                m._simple_command("ID", '("name" "lumaisle" "version" "1.0")')
-            except Exception:  # noqa: BLE001
-                pass
-            m.select("INBOX", readonly=True)
-            typ, data = m.uid("search", None, "UNSEEN")
-            uids = set((data[0] or b"").split()) if typ == "OK" else set()
-            meta = {}
-            # 只取最新 5 封未读邮件的发件人/主题用于灵动岛提示，不读取正文
-            for uid in sorted(uids, reverse=True)[:5]:
-                try:
-                    typ, parts = m.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-                    if typ != "OK":
-                        continue
+                typ, parts = m.uid('fetch', uid, '(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])')
+                if typ == 'OK':
                     for part in parts or []:
-                        if isinstance(part, tuple) and len(part) >= 2:
+                        if isinstance(part, tuple) and isinstance(part[1], bytes):
                             msg = email.message_from_bytes(part[1])
-                            meta[uid] = {
-                                "from": MailCheckService._decode_header(msg.get("From", "")),
-                                "subject": MailCheckService._decode_header(msg.get("Subject", "")),
-                            }
+                            meta[uid] = {k: MailCheckService._decode_header(msg.get(k, '')) for k in ('from','subject')}
                             break
-                except Exception:  # noqa: BLE001
-                    continue
-            return uids, meta
-        finally:
-            try:
-                m.logout()
-            except Exception:  # noqa: BLE001
-                pass
+            except (ValueError, imaplib.IMAP4.error, OSError):
+                pass  # 标题失败也要通知新邮件数
+        return uids, meta
+
+    @classmethod
+    def _connect(cls, a):
+        password = a.get('password') or unprotect(str(a.get('password_enc') or ''))
+        if not password:
+            raise imaplib.IMAP4.error('Missing credential')
+        m = cls._open(a)
+        try:
+            m.login(a['user'], password)
+            if 'IDLE' not in m.capabilities:
+                # 部分邮箱仅在认证后声明推送能力。
+                try:
+                    status, data = m.capability()
+                    if status == 'OK' and data and data[-1]:
+                        m.capabilities = tuple(data[-1].decode('ascii', 'ignore').upper().split())
+                except imaplib.IMAP4.error:
+                    pass
+            if 'ID' in m.capabilities:
+                try:
+                    imaplib.Commands.setdefault('ID', ('AUTH', 'SELECTED', 'NONAUTH'))
+                    m._simple_command('ID', '("name" "lumaisle" "version" "1.0")')
+                except imaplib.IMAP4.error:
+                    pass
+            if m.select('INBOX', readonly=True)[0] != 'OK':
+                raise imaplib.IMAP4.error('EXAMINE rejected')
+            return m
+        except Exception:
+            m.shutdown()
+            raise
 
     @staticmethod
-    def _unseen(a: dict):
+    def _open(a: dict):
         host = a["host"]
         port = int(a.get("port") or 993)
         ctx = ssl.create_default_context()
-        # 先看系统 DNS 是否给出 fake-ip；是的话直接走物理网卡 + 真实 IP，避免 TUN 劫持 993 导致 EOF
+        if not cfg.get('mail.allow_direct_fallback',False):
+            return imaplib.IMAP4_SSL(host,port,ssl_context=ctx,timeout=20)
+        # 只有显式配置此兼容选项时才允许非系统路由。
         system_ips = []
         try:
             system_ips = list(dict.fromkeys(x[4][0] for x in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)))
@@ -322,12 +364,12 @@ class MailCheckService(QtCore.QObject):
             if ips:
                 try:
                     m = _DirectIMAP4_SSL(host, port, ssl_context=ctx, timeout=20, ips=ips, source_ip=local_ip)
-                    return MailCheckService._read_unseen(m, a)
+                    return m
                 except Exception as e:  # noqa: BLE001
                     first_err = e
         try:
             m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=20)
-            return MailCheckService._read_unseen(m, a)
+            return m
         except Exception as e:  # noqa: BLE001
             if first_err is not None:
                 raise e from first_err
@@ -337,52 +379,36 @@ class MailCheckService(QtCore.QObject):
                 if ips:
                     try:
                         m = _DirectIMAP4_SSL(host, port, ssl_context=ctx, timeout=20, ips=ips, source_ip=local_ip)
-                        return MailCheckService._read_unseen(m, a)
+                        return m
                     except Exception:  # noqa: BLE001
                         pass
             raise
 
-    def _check_all(self, accts: list[dict]) -> list[tuple[str, set | None]]:
-        out = []
-        for a in accts:
-            try:
-                uids, meta = self._unseen(a)
-                out.append((a["user"], uids, meta, ""))
-            except Exception as e:  # noqa: BLE001
-                print(f"IMAP 检查失败 {a.get('host')}: {str(e)[:80]}")
-                out.append((a["user"], None, {}, str(e)[:160] or e.__class__.__name__))
-        return out
-
-    def _check_failed(self, error):
-        self._busy = False
-        self.checked.emit({"results": [{"user": "", "error": str(error)[:160], "unread": 0}],
-                           "error": str(error)[:160], "time": time.time()})
-
-    def _done(self, res):
-        self._busy = False
-        tb = thunderbird_running()
+    def _done(self, res, tb=False, *, idle=False):
         summary = []
-        for user, uids, meta, err in res:
+        for user, host, uids, meta, err in res:
+            identity = (user.casefold(), host.casefold())
             if uids is None:
-                summary.append({"user": user, "error": err or "连接失败", "unread": 0})
+                summary.append({"user": user, "host": host, "error": err or "连接失败", "unread": 0})
                 continue
-            summary.append({"user": user, "unread": len(uids), "error": ""})
-            first = user not in self._known
-            new = uids - self._known.get(user, set())
-            self._known[user] = uids
+            summary.append({"user": user, "host": host, "unread": len(uids), "error": ""})
+            first = identity not in self._known
+            new = uids - self._known.get(identity, set())
+            self._known[identity] = uids
             if not first and new:
-                if not tb:
-                    self.new_mail.emit(user, len(new))
                 # 灵动岛邮件提示不依赖 Thunderbird 是否运行
-                for uid in sorted(new, reverse=True)[:3]:
-                    info = meta.get(uid) or {}
-                    self.new_mail_detail.emit({
-                        "account": user,
-                        "from": info.get("from", ""),
-                        "subject": info.get("subject", ""),
-                        "count": len(new),
-                    })
-        self.checked.emit({"results": summary, "empty": False, "thunderbird": tb, "time": time.time()})
-
-
-_ = (time, traceback)
+                info = meta.get(max(new, key=int)) or {}
+                self.new_mail_detail.emit({
+                    "account": user, "from": info.get("from", ""),
+                    "subject": info.get("subject", ""), "count": len(new),
+                })
+                if tb is None:
+                    # 仅消息中心计数需要和 Thunderbird 去重，不让进程枚举阻塞弹窗。
+                    worker = self._workers.get(identity)
+                    def counted(running, k=identity, w=worker, u=user, n=len(new)):
+                        if not running and not self._stopped and self._workers.get(k) is w:
+                            self.new_mail.emit(u, n)
+                    run_bg(thunderbird_running, on_done=counted, on_error=lambda _, fn=counted: fn(False))
+                elif not tb:
+                    self.new_mail.emit(user, len(new))
+        self.checked.emit({"results": summary, "empty": False, "thunderbird": tb, "idle": idle, "time": time.time()})

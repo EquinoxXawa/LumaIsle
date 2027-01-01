@@ -225,14 +225,8 @@ class WeatherService(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         ui(lambda: None)
-        # 直连客户端：不读取系统代理。Clash/代理关闭后 Windows 系统代理往往仍残留
-        # 127.0.0.1:7897，导致天气请求被转发到没人监听的本地端口而全部失败。
-        timeout = httpx.Timeout(12.0, connect=6.0)
-        self._client = httpx.Client(timeout=timeout, follow_redirects=True, trust_env=False,
-                                    headers={"User-Agent": "LumaIsle/1.3.9 weather"})
-        # 只有直连失败时才尝试系统/环境代理，兼顾必须走代理的网络环境。
-        self._proxy_client = httpx.Client(timeout=timeout, follow_redirects=True,
-                                          headers={"User-Agent": "LumaIsle/1.3.9 weather"})
+        self._client = httpx.Client(timeout=httpx.Timeout(12.0,connect=6.0),follow_redirects=True,
+                                    headers={'User-Agent':'LumaIsle weather'})
         self._busy = False
         self._again = False
         self.last: dict = {}
@@ -242,17 +236,15 @@ class WeatherService(QtCore.QObject):
 
     # ---------- 城市列表 ----------
     def _get(self, url: str, params: dict | None = None):
-        try:
-            return self._client.get(url, params=params)
-        except httpx.TransportError:
-            return self._proxy_client.get(url, params=params)
+        return self._client.get(url,params=params)
 
     def cities(self) -> list[dict]:
         cs = cfg.get("weather.cities")
         if isinstance(cs, list) and cs:
             return [dict(c) for c in cs if isinstance(c, dict)]
         lat, lon = cfg.get("weather.lat"), cfg.get("weather.lon")
-        c = {"name": cfg.get("weather.city") or "Shanghai"}
+        if not cfg.get('weather.city') and lat in (None,''):return []
+        c = {"name": cfg.get("weather.city") or "我的城市"}
         if lat not in (None, "") and lon not in (None, ""):
             c.update(lat=lat, lon=lon)
         return [c]
@@ -280,7 +272,8 @@ class WeatherService(QtCore.QObject):
 
     def add_city(self, query: str):
         query = (query or "").strip()
-        key = str(cfg.get("weather.api_key") or "").strip()
+        from ..core.secret import configured_key
+        key = configured_key(cfg,"weather")
         if not query:
             self.city_added.emit(False, "请输入城市名")
             return
@@ -326,7 +319,12 @@ class WeatherService(QtCore.QObject):
         if self._busy:
             self._again = True
             return
-        key = str(cfg.get("weather.api_key") or "").strip()      # 空 = 用 Open-Meteo
+        if not self.cities():
+            self.cities_data=[]
+            self.cities_updated.emit([])
+            return
+        from ..core.secret import configured_key
+        key = configured_key(cfg,"weather")      # 空 = 用 Open-Meteo
         self._busy = True
         run_bg(self._fetch_all, key, self.cities(), on_done=self._done, on_error=self._fail)
 
@@ -358,6 +356,7 @@ class WeatherService(QtCore.QObject):
         r = self._get(OM_API, params={
             "latitude": lat, "longitude": lon, "timezone": "auto", "timeformat": "unixtime",
             "wind_speed_unit": "ms", "forecast_days": 6,
+            "temperature_unit":"fahrenheit" if cfg.get('weather.units')=='imperial' else 'celsius',
             "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,"
                        "cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,visibility",
             "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
@@ -382,6 +381,8 @@ class WeatherService(QtCore.QObject):
         except Exception:  # noqa: BLE001
             fc = None
         d = parse(cur, fc)
+        if cfg.get('weather.units')=='imperial' and d.get('wind') is not None:
+            d['wind']=round(d['wind']*.44704,1)
         d["name"] = c.get("name") or d.get("city")
         return d
 

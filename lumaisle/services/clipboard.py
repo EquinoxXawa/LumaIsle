@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+from pathlib import Path
 import json
 import os
 import time
@@ -17,6 +18,7 @@ from ctypes import wintypes
 from PySide6 import QtCore, QtGui
 
 from lumaisle.core.bg import run_bg, ui
+from lumaisle.core.preferences import sensitive
 from lumaisle.core.config import DATA_DIR, cfg
 
 CLIPS_DIR = DATA_DIR / "clips"
@@ -120,6 +122,8 @@ def _save_image(img: QtGui.QImage) -> tuple[str, QtGui.QImage]:
 
 class ClipboardService(QtCore.QObject):
     changed = QtCore.Signal()
+    image_arrived = QtCore.Signal(str, str)
+    session_image = QtCore.Signal(object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -137,13 +141,18 @@ class ClipboardService(QtCore.QObject):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(500)
         self._save_timer.timeout.connect(self._save)
-        self._load()
+        self._generation = 0
+        self._loaded=False
 
     # ---------- lifecycle ----------
     def start(self):
         if self._running:
             return
         self._running = True
+        if not self._loaded and not cfg.get('clipboard.session'):
+            self._load()
+            self._loaded=True
+            self.changed.emit()
         self._cb.dataChanged.connect(self._on_changed)
         n = len(self._items)
         self._trim()                     # 启动时按当前上限裁剪（例如从 60 改成 10）
@@ -154,6 +163,7 @@ class ClipboardService(QtCore.QObject):
         if not self._running:
             return
         self._running = False
+        self._generation += 1
         try:
             self._cb.dataChanged.disconnect(self._on_changed)
         except (RuntimeError, TypeError):
@@ -162,6 +172,9 @@ class ClipboardService(QtCore.QObject):
         if self._save_timer.isActive():
             self._save_timer.stop()
         self._save()
+        self._items.clear()
+        self._loaded=False
+        self.changed.emit()
 
     # ---------- public ----------
     def items(self) -> list[dict]:
@@ -223,6 +236,7 @@ class ClipboardService(QtCore.QObject):
         self._debounce.start()
 
     def _capture(self):
+        if not self._running:return
         if time.monotonic() < self._ignore_until:
             return
         try:
@@ -231,11 +245,21 @@ class ClipboardService(QtCore.QObject):
                 return
             text = mime.text() if mime.hasText() else ""
             if text and text.strip():
-                self._add_text(text)
+                if not cfg.get('public.sensitive',True) or not sensitive(text):self._add_text(text)
             elif mime.hasImage():
                 img = self._cb.image()
                 if not img.isNull():
-                    run_bg(_save_image, img, on_done=self._add_image)
+                    from .notify import exe_of_hwnd
+                    owner = (exe_of_hwnd(ctypes.windll.user32.GetClipboardOwner()) or '').lower()
+                    if cfg.get('clipboard.session',False):
+                        if cfg.get('hub.capture_prompt',False):self.session_image.emit(img,owner)
+                        return
+                    generation=self._generation
+                    def captured(result):
+                        if not self._running or generation!=self._generation:return
+                        self._add_image(result)
+                        self.image_arrived.emit(result[0], owner)
+                    run_bg(_save_image, img, on_done=captured)
         except Exception:  # noqa: BLE001
             import traceback
             traceback.print_exc()
@@ -288,7 +312,8 @@ class ClipboardService(QtCore.QObject):
         if any(i.get("image_path") == p for i in self._items):
             return
         try:
-            os.remove(p)
+            path=Path(p).resolve()
+            if path.parent==CLIPS_DIR.resolve() and path.suffix.lower()=='.png':path.unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -327,7 +352,20 @@ class ClipboardService(QtCore.QObject):
         except Exception:  # noqa: BLE001
             pass
 
+    def switch_session(self, session):
+        self._generation += 1
+        self._save_timer.stop()
+        if self._loaded and not cfg.get('clipboard.session'):self._save()
+        cfg.set('clipboard.session',session)
+        self._items.clear()
+        self._loaded=False
+        if not session and self._running:
+            self._load()
+            self._loaded=True
+        self.changed.emit()
+
     def _save(self):
+        if cfg.get('clipboard.session',False):return
         data = {"items": [{"kind": i["kind"], "text": i["text"], "image_path": i["image_path"],
                            "time": i["time"], "pinned": i["pinned"]} for i in self._items]}
         try:

@@ -10,7 +10,7 @@ from unittest import mock
 
 import httpx
 
-from lumaisle.core import hotfix_loader
+from lumaisle.core import hotfix_loader, update_policy
 from lumaisle.core.version import APP_VERSION
 from lumaisle.services import hotfix
 from lumaisle.services.lyrics import LyricsService
@@ -28,8 +28,9 @@ def make_hotfix_zip(path: Path, version: str) -> Path:
 
 class HotfixCompatibilityTests(unittest.TestCase):
     def test_only_current_base_version_allowed(self):
-        self.assertFalse(hotfix.compatible_version(APP_VERSION + ".1"))
-        self.assertFalse(hotfix.compatible_version(APP_VERSION + ".2"))
+        legacy=APP_VERSION in ('1.5.2-hotfix','1.6.0')
+        self.assertEqual(hotfix.compatible_version(APP_VERSION + ".1"),not legacy)
+        self.assertEqual(hotfix.compatible_version(APP_VERSION + ".2"),not legacy)
         self.assertTrue(hotfix.compatible_version(APP_VERSION + ".3"))
         self.assertTrue(hotfix.compatible_version("v" + APP_VERSION + ".12"))
         self.assertFalse(hotfix.compatible_version("1.5.1.1"))
@@ -47,6 +48,7 @@ class HotfixCompatibilityTests(unittest.TestCase):
                     hotfix.stage_hotfix(zp)
                 self.assertFalse((root / "state.json").exists())
 
+    @mock.patch.object(update_policy, 'PUBLIC_KEY', '')
     def test_stage_accepts_current_base(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -77,6 +79,7 @@ class HotfixCompatibilityTests(unittest.TestCase):
                 self.assertEqual(hotfix_loader.active_version(), "")
                 self.assertIsNone(hotfix_loader.load_manifest())
 
+    @mock.patch.object(update_policy, 'PUBLIC_KEY', '')
     def test_loader_accepts_current_state(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

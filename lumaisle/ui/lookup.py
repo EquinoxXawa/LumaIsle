@@ -8,7 +8,7 @@ import ctypes
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .theme import G, W, theme, ui_font
-from .widgets import IconButton, LineEdit, PillButton, hbox, painter, vbox
+from .widgets import animate_popup, IconButton, LineEdit, PillButton, hbox, painter, vbox
 
 Qt = QtCore.Qt
 
@@ -26,6 +26,7 @@ class LookupPopup(QtWidgets.QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.resize(380, 340)
+        animate_popup(self)
         self._ctx: dict = {}
         self._entries: list = []
         self.header = QtWidgets.QLabel()

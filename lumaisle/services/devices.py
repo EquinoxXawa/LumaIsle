@@ -42,6 +42,7 @@ class DeviceBatteryService(QtCore.QObject):
         self.items: list[dict] = []
         self._busy = False
         self._interval = 45.0
+        self._generation = 0
         self._last = 0.0
         self.should_pause = lambda: False
         self._timer = QtCore.QTimer(self)
@@ -53,9 +54,12 @@ class DeviceBatteryService(QtCore.QObject):
         self._timer.start()
 
     def stop(self):
+        self._generation += 1
         self._timer.stop()
+        self.items=[]
 
     def wake(self):
+        if not self._timer.isActive():return
         if not self._busy and time.monotonic() - self._last > 12:
             self.refresh()
 
@@ -70,6 +74,7 @@ class DeviceBatteryService(QtCore.QObject):
         threading.Thread(target=self._poll, name="lumaisle-devices", daemon=True).start()
 
     def _poll(self):
+        ticket=self._generation
         rows: list[dict] = []
         try:
             r = subprocess.run(
@@ -104,6 +109,9 @@ class DeviceBatteryService(QtCore.QObject):
                         rows.append({"name": f"Xbox 手柄 {slot + 1}", "level": lvl, "kind": "手柄"})
         except Exception:
             pass
+        if ticket!=self._generation:
+            self._busy=False
+            return
         self.items = rows
         # 有设备 30s 刷新；无设备/失败时指数退避到 5 分钟，减少 PowerShell 启动。
         if rows:

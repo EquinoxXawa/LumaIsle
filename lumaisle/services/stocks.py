@@ -159,7 +159,7 @@ class StockService(QtCore.QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         ui(lambda: None)  # 确保 bg 回调 invoker 在主线程创建
-        self._client = httpx.Client(timeout=httpx.Timeout(6.0, connect=2.0), trust_env=False)
+        self._client = httpx.Client(timeout=httpx.Timeout(6.0, connect=2.0), trust_env=True)
         self._busy = False
         self._running = False
         self._fail_count = 0

@@ -53,7 +53,7 @@ def friendly_error(e: Exception) -> str:
     if isinstance(e, httpx.TimeoutException):
         return "请求超时"
     if isinstance(e, httpx.ConnectError):
-        return "无法连接 DeepSeek"
+        return "无法连接翻译服务"
     if isinstance(e, TimeoutError):
         return "翻译超时"
     return str(e)[:160] or e.__class__.__name__
@@ -89,7 +89,8 @@ class TranslateService(QtCore.QObject):
 
     # ---------- settings ----------
     def _settings(self) -> tuple[str, str, str]:
-        key = str(cfg.get("translate.api_key") or "").strip()
+        from ..core.secret import configured_key
+        key = configured_key(cfg,"translate")
         base = str(cfg.get("translate.base_url") or "").strip()
         model = str(cfg.get("translate.model") or "").strip()
         if not key:
@@ -119,6 +120,9 @@ class TranslateService(QtCore.QObject):
         return out
 
     def has_key(self) -> bool:
+        profile=cfg.get('translate.profile',{})
+        if profile.get('provider','legacy')!='legacy':
+            return profile['provider']=='ollama' or bool(profile.get('key_enc'))
         return bool(self._settings()[0])
 
     def balance(self) -> str:
@@ -156,12 +160,28 @@ class TranslateService(QtCore.QObject):
             return  # 还没开始就已被更新的请求取代
         usage = None
         try:
+            from .translation_profiles import translate, prompt
+            settings=cfg.get('translate.profile',{})
+            if settings.get('provider','legacy')!='legacy':
+                try:
+                    if settings['provider']=='ollama':
+                        with httpx.Client(trust_env=False,timeout=60) as client:out=translate(client,settings,text)
+                    else:out=translate(self._http(),settings,text)
+                    if not isinstance(out,str) or not out.strip():raise ValueError
+                except (ValueError,KeyError,TypeError,IndexError,OSError) as exc:
+                    raise RuntimeError('请检查模块中心的服务、模型和本机密钥') from exc
+                if self._alive(rid):
+                    self.finished.emit(rid,out)
+                    ui(lambda:self._add_history(text,out))
+                return
             key, base, model = self._settings()
             if not key:
-                raise RuntimeError("未设置 DeepSeek API Key（config.json → translate.api_key）")
+                raise RuntimeError("未配置文字翻译，请到「模块中心 → 翻译」选择服务")
+            language=settings.get('target','zh-Hans')
+            instruction=SYSTEM_PROMPT if language=='zh-Hans' else prompt(language)
             payload = {
                 "model": model,
-                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                "messages": [{"role": "system", "content": instruction},
                              {"role": "user", "content": text}],
                 "temperature": 1.0,
                 "thinking": {"type": "disabled"},
@@ -209,7 +229,8 @@ class TranslateService(QtCore.QObject):
             return
         except Exception as e:  # noqa: BLE001
             if self._alive(rid):
-                self.failed.emit(rid, friendly_error(e))
+                reason=friendly_error(e) if isinstance(e,(RuntimeError,httpx.HTTPStatusError,httpx.ConnectError,httpx.TimeoutException,TimeoutError)) else '无法读取翻译结果，请检查配置。'
+                self.failed.emit(rid,reason)
         finally:
             if usage:
                 record_usage(base, usage)
@@ -223,6 +244,8 @@ class TranslateService(QtCore.QObject):
             return []
 
     def _add_history(self, src: str, dst: str):
+        from ..core.preferences import sensitive
+        if cfg.get('public.pause') or (cfg.get('public.sensitive',True) and sensitive(src)):return
         self.history = [h for h in self.history if h.get("src") != src]
         self.history.insert(0, {"src": src[:2000], "dst": dst[:4000], "time": time.time()})
         del self.history[HISTORY_MAX:]

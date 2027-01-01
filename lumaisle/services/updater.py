@@ -1,16 +1,18 @@
-# -*- coding: utf-8 -*-
-"""安全检查与下载 LumaIsle 更新（尊重用户：不自动下载、不自动安装）。"""
+"""正常版按需下载；只有签名的最低支持版本能触发安装版强制升级。"""
+
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import subprocess
-import sys
 import time
 from pathlib import Path
-
 from PySide6 import QtCore, QtNetwork
-
 from ..core.config import DATA_DIR, ROOT, cfg
-from ..core.version import APP_VERSION, LATEST_API, is_newer
+from ..core.version import APP_VERSION, LATEST_API
+from ..core.update_policy import PUBLIC_KEY, parse_release, checksum, version
+from ..core.bg import run_bg
 
 
 class UpdateService(QtCore.QObject):
@@ -21,218 +23,272 @@ class UpdateService(QtCore.QObject):
     download_progress = QtCore.Signal(int, int)
     downloaded = QtCore.Signal(str)
     download_failed = QtCore.Signal(str)
-
+    required_changed = QtCore.Signal(dict)
+    installing = QtCore.Signal()
     AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000
+    OFFLINE_LIMIT = 72 * 3600
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._mgr = QtNetwork.QNetworkAccessManager(self)
-        self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(self.AUTO_INTERVAL_MS)
-        self._timer.timeout.connect(self._auto_check)
-        self._reply = None
-        self._dl_reply = None
-        self._checking = False
-        self._downloading = False
-        self.latest_info: dict = {}
-        self.downloaded_path: str = ""
-        self.last_error: str = ""
-        self.auto_checked_at: float = 0.0
+        self._timer = QtCore.QTimer(self, interval=self.AUTO_INTERVAL_MS, timeout=self._auto_check)
+        self._deadline = QtCore.QTimer(self, singleShot=True, interval=30000, timeout=self._timeout)
+        self._initial_check = QtCore.QTimer(self, singleShot=True, timeout=self._auto_check)
+        self._expiry = QtCore.QTimer(self, singleShot=True, timeout=self._expire)
+        self._reply = self._dl_reply = None
+        self._checking = self._downloading = self._verifying = self._stopped = False
+        self.latest_info = {}
+        self.downloaded_path = self.last_error = ""
+        self.auto_checked_at = 0.0
+        self.installed = (ROOT / "runtime/pythonw.exe").is_file() and not (ROOT / ".git").exists()
+        self._cache = DATA_DIR / "updates" / "policy.json"
 
-    # ---------------- lifecycle ----------------
+    @property
+    def required(self):
+        return bool(self.latest_info.get("required"))
+
     def start(self):
+        self._stopped = False
+        if self.installed and PUBLIC_KEY:
+            try:
+                stamp, release = json.loads(self._cache.read_text(encoding="utf8"))
+                if 0 <= time.time() - stamp < self.OFFLINE_LIMIT:
+                    self.accept(release, cached_at=stamp)
+            except (OSError, TypeError, AttributeError, KeyError, ValueError):
+                pass
         self.resume()
 
     def pause(self):
-        self._timer.stop()
+        if not self.installed:
+            self._timer.stop()
 
     def resume(self):
         if not self._timer.isActive():
             self._timer.start()
-        QtCore.QTimer.singleShot(9000, self._auto_check)
+        if not self._initial_check.isActive() and not self.auto_checked_at:
+            self._initial_check.start(1200 if self.required else 9000)
 
     def stop(self):
-        self._timer.stop()
+        self._stopped = True
+        for timer in (self._timer, self._initial_check, self._expiry, self._deadline):
+            timer.stop()
         for reply in (self._reply, self._dl_reply):
             if reply is not None:
-                try:
-                    reply.abort()
-                except Exception:
-                    pass
-        self._checking = False
-        self._downloading = False
+                reply.abort()
+
+    def _timeout(self):
+        if self._reply is not None:
+            self._reply.abort()
 
     def _auto_check(self):
-        try:
-            if bool(cfg.get("update.auto_check", True)):
-                self.check(manual=False)
-        except Exception:  # noqa: BLE001
-            pass
+        if cfg.get("update.auto_check", True) or (self.installed and PUBLIC_KEY):
+            self.check()
 
-    # ---------------- check ----------------
-    def check(self, manual: bool = False):
-        if self._checking:
+    def _expire(self):
+        if self.required:
+            self._set_info({})
+            self.failed.emit("离线强制策略已过期，请联网重新检查。")
+
+    def _set_info(self, info):
+        old = self.latest_info
+        self.latest_info = info
+        if info.get("sha256") != old.get("sha256") or info.get("version") != old.get("version"):
+            self.downloaded_path = ""
+            self.cancel_download()
+        if old.get("required") and not self.required:
+            self._expiry.stop()
+            self.required_changed.emit({})
+
+    def accept(self, release, manual=False, cached_at=None):
+        info = parse_release(release, APP_VERSION, self.installed)
+        if self.required and (not info or version(info["version"]) < version(self.latest_info["version"])):
+            raise ValueError("收到较旧的更新信息，请重新检查")
+        if cached_at is not None and not info.get("required"):
+            return
+        if cached_at is None and self.installed and PUBLIC_KEY:
+            try:
+                self._cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._cache.with_suffix(".tmp")
+                tmp.write_text(
+                    json.dumps([time.time(), release if info.get("required") else {}]), encoding="utf8"
+                )
+                os.replace(tmp, self._cache)
+            except OSError:
+                pass
+        if not manual and not info.get("required") and not cfg.get("update.auto_check", True):
+            if self.required:
+                self._set_info({})
+                self.up_to_date.emit(APP_VERSION)
+            return
+        self._set_info(info)
+        if not info:
+            self.up_to_date.emit(APP_VERSION)
+            return
+        self.available.emit(dict(info, manual=manual))
+        if self.required:
+            ttl = self.OFFLINE_LIMIT - (time.time() - cached_at if cached_at is not None else 0.0)
+            self._expiry.start(max(1, int(ttl * 1000)))
+            self.required_changed.emit(dict(info))
+            if cached_at is None and not self.downloaded_path:
+                self.download()
+
+    def check(self, manual=False):
+        if self._checking or self._downloading or self._verifying or self._stopped:
             return
         self._checking = True
+        silent = not manual and not self.required and not cfg.get("update.auto_check", True)
         self.last_error = ""
-        self.checking.emit()
+        if not silent:
+            self.checking.emit()
         req = QtNetwork.QNetworkRequest(QtCore.QUrl(LATEST_API))
         req.setRawHeader(b"Accept", b"application/vnd.github+json")
-        req.setRawHeader(b"X-GitHub-Api-Version", b"2022-11-28")
         req.setRawHeader(b"User-Agent", f"LumaIsle/{APP_VERSION}".encode())
-        try:
-            req.setTransferTimeout(15000)
-        except Exception:
-            pass
+        req.setTransferTimeout(15000)
         self.auto_checked_at = time.time()
-        self._reply = self._mgr.get(req)
+        reply = self._reply = self._mgr.get(req)
+        self._deadline.start()
 
         def done():
-            reply = self._reply
+            self._deadline.stop()
             self._reply = None
             self._checking = False
-            if reply is None:
-                return
             try:
+                if self._stopped:
+                    return
                 status = reply.attribute(QtNetwork.QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+                if status != 200 or reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError:
+                    raise ValueError(f"无法读取发布信息（HTTP {status}）")
                 raw = bytes(reply.readAll())
-                if status is not None and int(status) >= 400:
-                    raise RuntimeError(f"HTTP {int(status)}")
-                import json
-                info = json.loads(raw.decode("utf-8"))
-                tag = str(info.get("tag_name") or "").strip()
-                if not tag:
-                    raise RuntimeError("发布信息缺少版本号")
-                if is_newer(tag, APP_VERSION):
-                    assets = info.get("assets") or []
-                    asset = next((a for a in assets if str(a.get("name", "")).endswith(".exe")), None)
-                    if asset is None:
-                        raise RuntimeError("该版本没有可下载的安装包")
-                    self.latest_info = {
-                        "version": tag.lstrip("vV"),
-                        "tag": tag,
-                        "name": str(info.get("name") or tag),
-                        "notes": str(info.get("body") or ""),
-                        "html_url": str(info.get("html_url") or ""),
-                        "published_at": str(info.get("published_at") or ""),
-                        "asset_name": str(asset.get("name") or ""),
-                        "asset_url": str(asset.get("browser_download_url") or ""),
-                        "asset_size": int(asset.get("size") or 0),
-                    }
-                    self.available.emit(dict(self.latest_info))
-                else:
-                    self.up_to_date.emit(APP_VERSION)
-            except Exception as exc:  # noqa: BLE001
-                self.last_error = f"{type(exc).__name__}: {exc}"
-                self.failed.emit(self.last_error)
+                if len(raw) > 2 * 1024**2:
+                    raise ValueError("发布信息过大")
+                self.accept(json.loads(raw), manual)
+            except Exception as exc:
+                self.last_error = str(exc)
+                if not silent:
+                    self.failed.emit(self.last_error)
             finally:
-                try:
-                    reply.deleteLater()
-                except Exception:
-                    pass
+                reply.deleteLater()
 
-        self._reply.finished.connect(done)
+        reply.finished.connect(done)
 
-    # ---------------- download ----------------
     def download(self):
-        if self._downloading or self._dl_reply is not None:
+        if self._checking or self._downloading or self._verifying or self._stopped:
             return
-        info = self.latest_info or {}
-        url = str(info.get("asset_url") or "")
-        name = str(info.get("asset_name") or "").replace("/", "_").replace("\\", "_")
-        if not url or not name:
-            self.download_failed.emit("没有可下载的更新包")
+        info = self.latest_info.copy()
+        if not info:
+            self.download_failed.emit("请先检查更新")
             return
-        target_dir = DATA_DIR / "updates"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        final = target_dir / name
-        part = final.with_suffix(final.suffix + ".part")
+        final = DATA_DIR / "updates" / info["asset_name"]
         try:
-            part.unlink(missing_ok=True)
-        except Exception:
-            pass
-        f = open(part, "wb")
-        req = QtNetwork.QNetworkRequest(QtCore.QUrl(url))
-        req.setRawHeader(b"User-Agent", f"LumaIsle/{APP_VERSION}".encode())
-        try:
-            req.setTransferTimeout(30000)
-        except Exception:
-            pass
+            final.parent.mkdir(parents=True, exist_ok=True)
+            import tempfile
+
+            f = tempfile.NamedTemporaryFile(dir=final.parent, suffix=".part", delete=False)
+        except OSError:
+            self.download_failed.emit("下载目录不可写，请检查磁盘空间和权限。")
+            return
+        part = Path(f.name)
+        digest = hashlib.sha256()
+        errors = []
+        req = QtNetwork.QNetworkRequest(QtCore.QUrl(info["asset_url"]))
+        req.setTransferTimeout(30000)
+        req.setAttribute(
+            QtNetwork.QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QtNetwork.QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+        )
         self._downloading = True
         self.downloaded_path = ""
-        self._dl_reply = self._mgr.get(req)
+        reply = self._dl_reply = self._mgr.get(req)
+        reply.setReadBufferSize(2 * 1024 * 1024)
 
-        def progress(received, total):
-            self.download_progress.emit(int(received), int(total))
-
-        def ready(data):
+        def ready():
+            if errors or f.closed:
+                return
             try:
-                f.write(bytes(data))
-            except Exception:
-                pass
+                chunk = bytes(reply.readAll())
+                if f.tell() + len(chunk) > info["asset_size"] or f.write(chunk) != len(chunk):
+                    raise OSError("大小不符")
+                digest.update(chunk)
+            except OSError:
+                errors.append("写入失败或文件过大，请检查磁盘后重试")
+                reply.abort()
 
         def done():
-            reply = self._dl_reply
             self._dl_reply = None
             self._downloading = False
             try:
+                if self._stopped or self.latest_info != info:
+                    return
+                if (
+                    reply.error() != QtNetwork.QNetworkReply.NetworkError.NoError
+                    or reply.attribute(QtNetwork.QNetworkRequest.Attribute.HttpStatusCodeAttribute) != 200
+                ):
+                    raise ValueError(errors[0] if errors else "下载中断，请重试")
+                ready()
                 f.close()
-            except Exception:
-                pass
-            if reply is None:
-                return
-            try:
-                err = reply.error()
-                status = reply.attribute(QtNetwork.QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-                if err != QtNetwork.QNetworkReply.NetworkError.NoError or (status is not None and int(status) >= 400):
-                    raise RuntimeError(f"下载失败（HTTP {status}）: {reply.errorString()}")
-                if not part.exists() or part.stat().st_size <= 0:
-                    raise RuntimeError("下载文件为空")
-                try:
-                    final.unlink(missing_ok=True)
-                except Exception:
-                    pass
-                part.replace(final)
+                if (
+                    errors
+                    or part.stat().st_size != info["asset_size"]
+                    or digest.hexdigest() != info["sha256"]
+                ):
+                    raise ValueError("安装包校验失败，未安装")
+                os.replace(part, final)
                 self.downloaded_path = str(final)
                 self.downloaded.emit(self.downloaded_path)
-            except Exception as exc:  # noqa: BLE001
-                try:
-                    part.unlink(missing_ok=True)
-                except Exception:
-                    pass
+            except (OSError, ValueError) as exc:
                 self.last_error = str(exc)
-                self.download_failed.emit(str(exc))
+                self.download_failed.emit(self.last_error)
             finally:
                 try:
-                    reply.deleteLater()
-                except Exception:
+                    f.close()
+                except OSError:
                     pass
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                reply.deleteLater()
 
-        self._dl_reply.readyRead.connect(lambda: ready(self._dl_reply.readAll()) if self._dl_reply else None)
-        self._dl_reply.downloadProgress.connect(progress)
-        self._dl_reply.finished.connect(done)
+        reply.readyRead.connect(ready)
+        reply.downloadProgress.connect(
+            lambda received, total: self.download_progress.emit(int(received), info["asset_size"])
+        )
+        reply.finished.connect(done)
 
     def cancel_download(self):
         if self._dl_reply is not None:
-            try:
-                self._dl_reply.abort()
-            except Exception:
-                pass
+            self._dl_reply.abort()
 
-    # ---------------- install ----------------
-    def install(self) -> bool:
-        """只打开用户已确认的安装包，由安装向导再次确认，不静默覆盖。"""
-        path = self.downloaded_path
-        if not path or not Path(path).is_file():
-            self.download_failed.emit("安装包尚未下载完成")
+    def install(self):
+        if self._verifying or self._stopped:
             return False
-        try:
-            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            # 新版安装器支持 --silent：由刘海屏设置页内触发后台更新，不弹出独立安装窗口。
-            subprocess.Popen([str(Path(path)), "--update", str(ROOT), "--silent"],
-                             creationflags=flags, close_fds=True)
-            return True
-        except Exception as exc:  # noqa: BLE001
-            self.last_error = str(exc)
-            self.failed.emit(str(exc))
+        info = self.latest_info.copy()
+        path = Path(self.downloaded_path)
+        if not info or path != DATA_DIR / "updates" / info["asset_name"] or not path.is_file():
+            self.download_failed.emit("请重新下载安装包")
             return False
+        self._verifying = True
+
+        def failed(_):
+            self._verifying = False
+            if self._stopped:
+                return
+            self.downloaded_path = ""
+            self.download_failed.emit("安装器校验或启动失败，请重新下载。")
+
+        def launch(actual):
+            self._verifying = False
+            if self._stopped or self.latest_info != info:
+                return
+            if actual != info["sha256"]:
+                return failed(None)
+            try:
+                # 源码目录只启动交互向导，绝不覆盖开发工作区。
+                args = [str(path)] + (["--update", str(ROOT), "--silent"] if self.installed else [])
+                subprocess.Popen(args, creationflags=0x00000008 | 0x00000200, close_fds=True)
+                self.installing.emit()
+            except OSError:
+                failed(None)
+
+        run_bg(checksum, path, on_done=launch, on_error=failed)
+        return True

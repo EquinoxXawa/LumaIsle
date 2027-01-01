@@ -59,7 +59,8 @@ def _clients() -> list[httpx.Client]:
     px = system_proxy()
     if px:
         out.append(httpx.Client(proxy=px, timeout=t, follow_redirects=True, headers=hdr, trust_env=False))
-    out.append(httpx.Client(timeout=t, follow_redirects=True, headers=hdr, trust_env=False))
+    else:
+        out.append(httpx.Client(timeout=t, follow_redirects=True, headers=hdr, trust_env=True))
     return out
 
 

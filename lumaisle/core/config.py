@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtCore
+from .preferences import OPTIONAL, FRESH, clean
 
 def _resolve_root() -> Path:
     """Find the real project/install root.
@@ -44,24 +45,64 @@ CONFIG_BACKUP = ROOT / "config.backup.json"
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
+EFFECTS = {
+    "lyric_scene": "歌词背景 · 流动光幕",
+    "glass": "光学玻璃与悬浮阴影", "refraction": "边缘折射与指针追光",
+    "breath": "呼吸与边缘流光", "touch": "磁吸、触感与回弹",
+    "pet": "小脸光晕与情绪", "clock": "时钟数字滚动", "daylight": "昼夜环境光",
+    "weather": "天气微动画", "spectrum": "真实频谱 · 本机输出分析",
+    "music": "音乐律动与光照", "art": "封面换场与取色", "rail": "边缘播放进度",
+    "instruments": "性能微型仪表", "alerts": "通知与音量动效", "transition": "场景交接",
+    "horizon": "海平线与涟漪", "stories": "待机彩蛋与星光",
+}
+
+_CUE_KEYS = ('mail', 'done', 'need', 'download', 'device', 'message', 'translate')
 DEFAULTS: dict = {
+    'public': {'performance':'balanced','language':'zh','pause':False,'sdk':False,'sensitive':True,'remote':False,'intro':True},
+    'access': {k:False for k in OPTIONAL},
+    "hub": {"layout":"companion","columns":2,"order":[],"hidden":[],"large":[],"nav":[],
+            "favorites":[],"labels":True,"scene":"","automatic":False,"rules":[],"persona":"natural",
+            "environment":True,"player":"flow","overview":False,"days":3,"capture_prompt":True,
+            "image_prompt":False,"clip_search":False,"local_lrc":{},"player_offsets":{},"pinned_player":"",
+            "translation_px":0,"swap":False,"font":"","custom_theme":{}},
+    "signals": {"enabled": True, "hold": True, "merge": True, "summary": True, "fullscreen_quiet": False,
+                "hide": False, "mask_screen": True, "thumbnail": False, "motion": 1,
+                "track": False, "keyboard": False, "vip": "",
+                **dict.fromkeys(('agents','mail','message','download','network','device','controls',
+                                 'timer','tools','update','error','weather','stock','power','storage',
+                                 'display','resource','reminder'),True)},
+    "downloads": {"auto": True, "folders": []},
+    "reading": {"mode": "smart", "fixed_ms": 5000, "progress": True},
+    "orbit": {"mode": "auto", "motion": True, "hover": True, "glow": True,
+              "rail": True, "depth": True, "pet": True,
+              "agents": True, "download": True, "translate": True, "privacy": True,
+              "mail": True, "device": True, "message": True, "timer": True},
+    "cues": {
+        "enabled": True, "bank": "mist", "level": "normal",
+        **dict.fromkeys(_CUE_KEYS, True),
+        **{'tone_'+k: 'auto' for k in (*_CUE_KEYS, 'privacy', 'proxy')},
+    },
+    "effects": {"enabled": True, "level": 2, "cover_style": "mist", **dict.fromkeys(EFFECTS, True)},
     "island": {
         "edge": "top",              # top / bottom / left / right
         "pos": 0.5,                 # 沿边位置 0..1
         "screen": 0,
         "screen_name": "",          # 拖动后记住显示器名称；兼容旧配置的序号
         "hidden_pages": [],         # 隐藏的导航页；关闭股票页也会停止行情和提醒
-        "theme": "auto",            # auto / light / dark
+        "theme": "auto",            # auto 或内置岛屿色谱 ID
         "glass_opacity": 1.0,       # 毛玻璃背景不透明度 0.25–1.0；越小越透出桌面
         "hide_fullscreen": False,      # True = 前台全屏（游戏/视频）时隐藏灵动岛
         "hover_expand_ms": 120,
         "collapse_delay_ms": 320,
-        "exclude_from_capture": False,  # False = 灵动岛出现在截图 / 录屏里（取背景时只临时排除自己）
+        "exclude_from_capture": False,  # False = 灵动岛出现在截图 / 录屏里（使用无桌面回读的合成玻璃）
         "blur_fps": 8,
         "scale": 1.0,
+        "reduce_motion": None,      # 未指定时使用 Windows 系统动画偏好
         "default_tab": "home",
         "expand_mode": "hover",     # hover = 悬停展开 / always = 常驻展开 / never = 保持收起
         "pinned": False,            # 旧版"保持展开"（兼容）
+        "idle_modules": ["pet", "clock", "date", "weather", "jobs"],
+        "music_modules": ["cover", "lyrics", "bars", "play", "jobs"],
         "compact_view": "clock",    # 收起态视图：clock / pet / music（滚轮切换）
         "auto_scene": True,         # 自动场景：隐私警示优先，音乐→歌词，空闲在时间/小脸间轮换
         "idle_scene": "both",       # 空闲场景：both（时间/小脸轮换）/ clock / pet
@@ -77,15 +118,15 @@ DEFAULTS: dict = {
         "toggle": "Ctrl+Alt+I",
         "translate": "Ctrl+Alt+J",
         "clipboard": "Ctrl+Alt+V",
+        "find": "Ctrl+Alt+Space",
     },
     "update": {
         "auto_check": True,          # 仅自动检查新版本，不自动下载/安装
         "skipped_version": "",       # 用户选择忽略的版本
-        "hotfix_auto": True,         # 运行期间自动检查并应用热修复
         "hotfix_interval_s": 180,    # 热修复检查间隔（秒）；条件请求，低内存低流量
-        "hotfix_skipped": "",        # 忽略的热修复版本
     },
     "privacy": {
+        "style": "halo",
         "sound": True,
         "popup": True,        # 设备开始被占用时展开醒目隐私警示
         "indicator": True,    # 收起态显示麦克风/摄像头指示点
@@ -101,11 +142,11 @@ DEFAULTS: dict = {
         "auto_show": True,           # 开始播放时收起态自动切到音乐（暂停 8 秒后切回）
         "lyrics": True,              # 收起态显示歌词（网易云优先，LRCLIB 回退）
         "lyric_size": 13,            # 收起态歌词字号（px，10–28）；灵动岛宽高随歌词自适应
-        "lyric_offset_ms": 0,        # 歌词时间偏移（毫秒，负数提前）
+        "lyric_offset_ms": 0,        # 读取位置补偿（毫秒，正数提前）
         "lyric_translation": True,   # 显示翻译行（网易云 tlyric）
         "lyric_karaoke": True,       # 当前歌词行卡拉 OK 进度着色
         "netease_log": True,         # 读取网易云本地日志获得播放状态与进度（网易云默认不接入系统媒体控件）
-        "priority": ["cloudmusic", "bilibili", "chrome", "zen", "msedge", "firefox"],
+        "priority": [], "ignored":[], "kinds":{}, "library":"", "online":True,
     },
     "notify": {
         # wpndatabase 中的 NotificationHandler.PrimaryId 前缀 -> 显示名 / 类型
@@ -171,15 +212,16 @@ DEFAULTS: dict = {
         },
     },
     "mail": {
-        "interval_s": 15,          # 轮询间隔（秒）；新邮件提醒需要及时
+        "interval_s": 5,           # 无 IDLE 时的只读检查间隔（秒）
         # IMAP 账户（首次运行自动从 Thunderbird 读取服务器和用户名）；填入授权码 / 应用专用密码后才会检查
         "imap": [],
         "notice_enabled": True,        # 新邮件在灵动岛弹出类似隐私提醒的卡片
         "notice_duration_ms": 3000,    # 邮件提醒展示时长
     },
     "agents": {
-        "enabled": True,               # 只读监视本地 DSH Agent 会话
+        "enabled": True,               # 只读监视本地 DSH / Codex / Claude Code 会话
         "interval_s": 4,               # 扫描间隔（秒）
+        "preview": True,               # 弹窗显示本地最终答复摘要
         "notice": True,                # 需要处理 / 任务完成时在灵动岛提示
         "notice_duration_ms": 3000,    # Agent 提醒默认展示 3 秒，可在设置中调整
     },
@@ -202,7 +244,7 @@ DEFAULTS: dict = {
     },
     "clipboard": {"max": 10},      # 只保留最近 10 条（置顶的不计）
     "launcher": [
-        {"name": "文件资源管理器", "path": "C:/Windows/explorer.exe"},
+        {"name": "文件资源管理器", "path": "%WINDIR%/explorer.exe"},
     ],
 }
 
@@ -217,6 +259,63 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+# 便携偏好按允许列表导出。新接入的账户、端点、文件路径与扩展字段默认不导出。
+_PORTABLE = {
+    "orbit": set(DEFAULTS["orbit"]),
+    "reading": set(DEFAULTS["reading"]),
+    "hub": {"layout","columns","order","hidden","large","nav","favorites","labels","persona",
+            "environment","player","overview","translation_px","swap","font"},
+    "signals": set(DEFAULTS["signals"]) - {"vip"},
+    "island": set(DEFAULTS["island"]) - {"screen_name", "screen"},
+    "media": set(DEFAULTS["media"]) - {"library","online","netease_log","ignored","priority","kinds"},
+    "effects": set(DEFAULTS["effects"]),
+    "cues": set(DEFAULTS["cues"]),
+    "hotkeys": set(DEFAULTS["hotkeys"]),
+    "privacy": set(DEFAULTS["privacy"]),
+    "proxy": set(DEFAULTS["proxy"]),
+    "agents": {"interval_s","notice_duration_ms"},
+    "clipboard": {"max"},
+    "public": {"performance","language"},
+    "mail": {"interval_s", "notice_enabled", "notice_duration_ms"},
+    "weather": {"units", "lang", "interval_min"},
+    "stocks": {"interval", "pct_alert"},
+    "update": {"auto_check"},
+}
+
+
+def _validate_hub(data):
+    from .voyage import TRIGGERS, SCENES
+    hub = data.get('hub')
+    defaults = DEFAULTS['hub']
+    if not isinstance(hub, dict):
+        data['hub'] = copy.deepcopy(defaults)
+        return
+    for key, default in defaults.items():
+        if type(hub.get(key)) is not type(default):
+            hub[key] = copy.deepcopy(default)
+        if isinstance(default, list) and key != 'rules':
+            hub[key] = list(dict.fromkeys(v for v in hub[key] if isinstance(v, str)))[:64]
+    hub['rules'] = [rule for rule in hub['rules'] if isinstance(rule, dict)
+                    and str(rule.get('scene')) in SCENES and str(rule.get('when')) in TRIGGERS][:64]
+    hub['player_offsets'] = {k:v for k,v in hub['player_offsets'].items() if type(v) is int and -10000<=v<=10000}
+    hub['local_lrc'] = {k:{t:p for t,p in v.items() if isinstance(p,str) and t in ('main','trans','roman')}
+                        for k,v in hub['local_lrc'].items() if isinstance(v,dict)}
+    if hub['days'] not in (0,1,3,7):hub['days']=3
+    if not 9<=hub['translation_px']<=24:hub['translation_px']=0
+
+
+def _preferences(data: dict) -> dict:
+    result = {}
+    for group, allowed in _PORTABLE.items():
+        values = data.get(group, {})
+        if not isinstance(values, dict):
+            raise ValueError(f"无效配置分组：{group}")
+        result[group] = {k: v for k, v in values.items() if k in allowed and (
+            isinstance(v, (str, int, float)) or
+            (isinstance(v, list) and all(isinstance(x, str) for x in v)))}
+    return result
+
+
 def expand(path: str) -> str:
     return os.path.expandvars(os.path.expanduser(str(path or "")))
 
@@ -227,6 +326,7 @@ class Config(QtCore.QObject):
     def __init__(self):
         super().__init__()
         self._lock = threading.RLock()
+        self.first_install = not CONFIG_PATH.exists() and not CONFIG_BACKUP.exists()
         self.data: dict = copy.deepcopy(DEFAULTS)
         self.recovery_note = ""
         self.load()
@@ -280,7 +380,13 @@ class Config(QtCore.QObject):
                     self.recovery_note += "，已使用默认配置"
                 print("config.json 解析失败：", e, self.recovery_note)
         with self._lock:
-            self.data = _merge(DEFAULTS, user)
+            if not user:
+                user=copy.deepcopy(FRESH)
+            elif 'access' not in user:
+                # 旧安装只补齐访问状态，保留其城市、偏好和媒体来源，不重新运行首次引导。
+                user['access']={key:True for key in OPTIONAL}
+            self.data = clean(_merge(DEFAULTS, user))
+            _validate_hub(self.data)
         if self.recovery_note:
             try:
                 self.save()
@@ -328,29 +434,62 @@ class Config(QtCore.QObject):
         if save:
             self.save()
 
+    def restore_backup(self):
+        # 只恢复本机上一次有效配置，不从网络载入配置或执行命令。
+        prior=json.loads(CONFIG_BACKUP.read_text(encoding='utf8'))
+        if not isinstance(prior,dict) or not prior:raise ValueError('没有可用的备份')
+        restored=clean(_merge(DEFAULTS,prior))
+        _validate_hub(restored)
+        with self._lock:
+            old=self.data
+            self.data=restored
+            try:self.save()
+            except Exception:
+                self.data=old
+                raise
+
+    def reset_group(self,group):
+        groups={'theme':('island.theme','island.glass_opacity','hub.custom_theme','effects'),
+                'home':('hub.layout','hub.columns','hub.order','hub.hidden','hub.large','hub.nav','hub.favorites'),
+                'hotkeys':('hotkeys',),'notices':('signals','reading','orbit','cues')}
+        if group not in groups:raise ValueError('未知分组')
+        for key in groups[group]:
+            value=DEFAULTS
+            for part in key.split('.'):value=value[part]
+            self.set(key,copy.deepcopy(value),False)
+        self.save()
+
     def reset_to_defaults(self, save: bool = True):
         """恢复所有设置为默认值（保留备份文件供回滚）。"""
         with self._lock:
-            self.data = copy.deepcopy(DEFAULTS)
+            self.data = clean(_merge(DEFAULTS,FRESH))
         if save:
             self.save()
 
     def export_to(self, path: str):
-        """导出当前配置（含所有公开设置；调用方应提示用户不要分享密钥字段）。"""
+        """仅导出可迁移偏好，不包含凭据、账号、城市、自选股或本地路径。"""
         p = Path(path)
+        if p.resolve() in (CONFIG_PATH.resolve(), CONFIG_BACKUP.resolve()):
+            raise ValueError("不能覆盖运行配置或其备份，请另选文件")
         with self._lock:
-            text = json.dumps(self.data, ensure_ascii=False, indent=2)
+            text = json.dumps({"_format": "lumaisle.preferences.v1", **_preferences(self.data)},
+                              ensure_ascii=False, indent=2)
         p.write_text(text, encoding="utf-8")
         return p
 
     def import_from(self, path: str):
         """导入配置 JSON；无效文件抛异常，不破坏当前配置。"""
         p = Path(path)
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise ValueError("配置文件必须是 JSON 对象")
         with self._lock:
-            self.data = _merge(DEFAULTS, raw)
+            if raw.get("_format") == "lumaisle.preferences.v1":
+                self.data = _merge(self.data, _preferences(raw))
+            else:
+                self.data = _merge(DEFAULTS, raw)
+            clean(self.data)
+            _validate_hub(self.data)
         self.save()
 
 

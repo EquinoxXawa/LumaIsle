@@ -6,6 +6,12 @@ __pycache__/
 # 个人配置与数据（含 API Key、剪贴板 / 翻译历史、日志）
 config.json
 config.backup.json
+.credentials.yaml
+*.pem
+*.pfx
+*.key
+.local-notes/
+config.tmp
 data/
 
 # 调试脚本与截图（含屏幕内容）

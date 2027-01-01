@@ -13,17 +13,14 @@ Third-party attribution notices:
   contributors, licensed under the MIT License. The original MIT license
   text and copyright notice are reproduced in THIRD_PARTY_NOTICES.md.
 
-- System-monitor, clipboard, notices and weather interface structures are
+- Earlier system-monitor, clipboard, notices and weather interfaces were
   inspired by / ported from BrimDeck (https://github.com/MoFeng2223/BrimDeck),
   Copyright the BrimDeck contributors, licensed under the Apache License 2.0.
-  Reference source and the upstream license are retained under
-  third_party/BrimDeck/.
+  LumaIsle has since replaced these layouts. The upstream license is retained
+  in third_party/LICENSE-Apache-2.0.txt.
 
 - Real-time subtitle and vocabulary-notebook pipeline portions are derived
   from YishengTranslator-White
   (https://github.com/kayson-39/YishengTranslator-White), licensed under the
   MIT License; the license notice is retained at
   lumaisle/live/LICENSE-YishengTranslator.txt.
-
-- Theme color definitions retain their respective upstream notices in
-  data/brim-themes/*.json.

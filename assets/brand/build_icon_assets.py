@@ -1,4 +1,4 @@
-"""Build final LumaIsle icon assets from concept A (Liquid Wave)."""
+"""Build final LumaIsle icon assets from A2 (Aurora), E2 (Tide) and B (Sunrise)."""
 import struct
 import sys
 from pathlib import Path
@@ -7,7 +7,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from make_icon_drafts import concept_a, render_icon  # noqa: E402
+from tide_round2 import sample  # noqa: E402
+from tide_studies import icon  # noqa: E402
 
 
 def png_bytes(img: QtGui.QImage) -> bytes:
@@ -17,10 +18,10 @@ def png_bytes(img: QtGui.QImage) -> bytes:
     return bytes(buf.data())
 
 
-def build_ico(sizes, out_path: Path):
+def build_ico(sizes, out_path: Path, design):
     frames = []
     for s in sizes:
-        img = render_icon(concept_a, s)
+        img = sample(design, s)
         frames.append((s, png_bytes(img)))
     header = struct.pack("<HHH", 0, 1, len(frames))
     offset = 6 + 16 * len(frames)
@@ -36,9 +37,11 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     ico = ROOT / "lumaisle.ico"
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    build_ico(sizes, ico)
+    build_ico(sizes, ico, 1)
+    build_ico(sizes, ROOT / "lumaisle_tray.ico", 3)
+    icon(1, 256).save(str(ROOT / "sunrise.png"))
     for s in (16, 24, 32, 48, 64, 128, 256, 512, 1024):
-        render_icon(concept_a, s).save(str(ROOT / f"lumaisle_{s}.png"))
+        sample(1, s).save(str(ROOT / f"lumaisle_{s}.png"))
     print("ICON_ASSETS_OK", ico, ico.stat().st_size)
 
 

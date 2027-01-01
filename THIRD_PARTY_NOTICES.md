@@ -37,13 +37,12 @@ the Apache License, Version 2.0.
 
 ## BrimDeck (Apache-2.0)
 
-System-monitor, clipboard, notices, and weather visual structures are ported
-from **BrimDeck**:
-<https://github.com/MoFeng2223/BrimDeck>
-
-The reference source files and upstream LICENSE are kept unmodified in
-`third_party/BrimDeck/` (see `third_party/BrimDeck/LICENSE` and
-`third_party/BrimDeck/README.md`). Upstream license: Apache License 2.0.
+Earlier versions used interface structures adapted from **BrimDeck**:
+<https://github.com/MoFeng2223/BrimDeck>. Copyright the BrimDeck contributors.
+LumaIsle now implements its own dashboard, clipboard stream, notices and
+weather views. The former source mirror and legacy theme files are not
+part of the application. The Apache 2.0 license text is retained in
+`third_party/LICENSE-Apache-2.0.txt`. Historical attribution is preserved.
 
 ## YishengTranslator-White (MIT)
 
@@ -53,12 +52,6 @@ from **YishengTranslator-White**:
 
 The MIT license notice is retained at
 `lumaisle/live/LICENSE-YishengTranslator.txt`.
-
-## Theme color sources
-
-Bundled BrimDeck theme color definitions retain their upstream license and
-source comments in `data/brim-themes/*.json` (including Dracula, One Dark Pro,
-GitHub, Night Owl, Dark/Light themes; see the individual files).
 
 ## Runtime dependencies
 

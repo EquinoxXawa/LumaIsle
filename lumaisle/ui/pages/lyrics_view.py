@@ -1,43 +1,59 @@
 # -*- coding: utf-8 -*-
 """展开态多行歌词视图：YRC/增强 LRC 逐词推进、柔和光晕与渐隐排版。"""
-import math
 import time
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui
 
+from ...core.config import cfg
 from .base import Page
+from ..widgets import PillButton
 from .. import theme as th
-from ..theme import G, W, ui_font
+from .. import lyric_flow as flow
+from ..aurora import interlude
+from ..anim import Motion, clamp, ease_out, smooth
+from ..theme import G, W, ui_font, ui_metrics
 
 
-def _clamp(v, lo, hi):
-    return max(lo, min(hi, v))
+Qt = QtCore.Qt
+Rect = QtCore.QRectF
 
 
-def _fit_font(text: str, px: float, weight, max_w: float):
-    font = ui_font(px, weight)
-    fm = QtGui.QFontMetrics(font)
-    if max_w > 20 and fm.horizontalAdvance(text) > max_w:
-        px = max(12.5, px * max_w / fm.horizontalAdvance(text))
-        font = ui_font(px, weight)
-    return font
+def _clock(seconds):
+    minutes, seconds = divmod(max(0, int(seconds)), 60)
+    return f"{minutes}:{seconds:02}"
 
 
 class LyricsPage(Page):
     key = "lyrics"
     glyph = G.MUSIC
     title = "歌词"
-    height = 300
+    height = 338
     defer_show_ms = 0
 
     def __init__(self, ctx):
         super().__init__(ctx)
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(33)
-        self._timer.timeout.connect(self._tick)
+        self._timer.timeout.connect(self.refresh)
         self._scroll = 0.0
-        self._manual = 0.0
-        self._manual_until = 0.0
+        self._manual = None
+        self.resume = PillButton("回到当前", height=26, parent=self, primary=True)
+        self.resume.clicked.connect(self._resume)
+        self.resume.setFixedWidth(88)
+        self.resume.hide()
+        self.retry = PillButton("立即重试", height=28, parent=self, primary=True)
+        self.retry.setFixedWidth(96)
+        self.retry.hide()
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("歌词，方向键回看，Home 恢复跟随，支持跳转时按回车播放选中行")
+        self.setMouseTracking(True)
+        self._hover = self._pressed = None
+        self._pointer = None
+        self._rows = {}
+        self._changed_at = -1.
+        self._from = self._target = 0.
+        self._span = .26
+        self._playhead = 0.
         self._idx = -1
         self._pos = 0.0
         self._key = None
@@ -48,20 +64,40 @@ class LyricsPage(Page):
         th.theme.changed.connect(self.update)
 
     def on_show(self):
-        self._timer.start()
-        self._sync()
-        self._key = None
-        self._sync()
+        super().on_show()
+        # 同一首歌在收起或切页后保留回看锚点；仅曲目变化时重置。
+        self.refresh()
 
     def on_hide(self):
+        super().on_hide()
         self._timer.stop()
+        self._hover = self._pressed = self._pointer = None
+        self.unsetCursor()
 
     def _compact(self):
         isl = getattr(self.ctx, "island", None)
         return getattr(isl, "compact", None)
 
-    def _tick(self):
+    def refresh(self):
+        # 空态依赖媒体、封面和歌词事件唤醒，不以 30 Hz 重画静态占位符。
+        if not self.active:
+            return
         self._sync()
+        moving_line = time.monotonic()-self._changed_at < self._span+.05
+        interval = Motion.FRAME_MS if moving_line else 33
+        if self._manual is not None and not moving_line:
+            interval = 500  # 阅读时只更新顶部秒数，不持续重绘歌词
+        elif Motion.reduced:
+            interval = 140
+        if self._timer.interval() != interval:
+            self._timer.setInterval(interval)
+        moving = bool(self._lyrics and self._lyrics.lines) and (
+            self._media.get("playing") or time.monotonic() - self._key_t < 0.32
+            or abs(self._scroll - (max(0, self._idx) if self._manual is None else self._manual)) > 0.01)
+        if moving and not self._timer.isActive():
+            self._timer.start()
+        elif not moving:
+            self._timer.stop()
         self.update()
 
     def _sync(self):
@@ -69,129 +105,229 @@ class LyricsPage(Page):
         now = time.monotonic()
         if c is None:
             self._state, self._lyrics, self._idx = "idle", None, -1
+            self._manual = None
+            self.resume.hide()
+            self.retry.hide()
             return
         self._media = c.media or {}
         self._state = getattr(c, "_lyr_state", "idle")
+        arrived = c.lyrics is not None and c.lyrics is not self._lyrics
         self._lyrics = c.lyrics
-        key = (self._media.get("title"), self._media.get("artist"))
-        if key != self._key:
+        self.retry.setVisible(self._state == "error" and bool(self._media.get("title")))
+        key = (self._media.get("title"), self._media.get("artist"), self._media.get("album"),
+               self._media.get("app_id"), self._media.get("song_id"))
+        changed = key != self._key
+        if changed:
             self._key = key
+            self._rows.clear()
+            self._hover = self._pressed = self._pointer = None
+            self.unsetCursor()
             self._key_t = now
             self._scroll = 0.0
-            self._manual = 0.0
-            self._manual_until = 0.0
-        pos = c.media_pos() + c.lyric_offset_ms / 1000.0
+            self._manual = None
+            self.resume.hide()
+        self._playhead = c.media_pos()
+        pos = self._playhead + c.lyric_offset_ms / 1000.0
         self._pos = pos
         if self._lyrics is not None:
             idx, _line, _tr = self._lyrics.at(pos)
             self._idx = idx
         else:
             self._idx = -1
-        if now > self._manual_until and self._manual:
-            self._manual *= 0.84
-            if abs(self._manual) < 0.015:
-                self._manual = 0.0
-        target = max(0.0, float(self._idx) + self._manual) if self._idx >= 0 else 0.0
-        if self._lyrics is not None:
-            target = min(target, max(0.0, float(len(self._lyrics.lines) - 1)))
-        self._scroll += (target - self._scroll) * 0.18
+        if not self._lyrics or not self._lyrics.lines:
+            self._idx = -1
+            self._manual = None
+            self.resume.hide()
+        if self._manual is not None:
+            self._manual = min(self._manual, len(self._lyrics.lines)-1)
+        if not self._seekable() and self._hover is not None:
+            self._hover = self._pressed = self._pointer = None
+            self.unsetCursor()
+        target = self._manual if self._manual is not None else max(0, self._idx)
+        # 播放中途恢复时直接在当前句淡入，不从第一句高速滚过几十行。
+        if arrived:
+            self._key_t = now
+        if arrived or changed or Motion.reduced or abs(target-self._scroll) > 4:
+            self._from = self._target = self._scroll = target
+            self._changed_at = -1.
+        elif target != self._target:
+            self._from, self._target = self._scroll, target
+            self._changed_at = now
+            self._span = .18 if self._manual is not None else flow.transition(self._lyrics, self._idx)
+        if self._changed_at >= 0:
+            self._scroll = self._from+(target-self._from)*ease_out((now-self._changed_at)/self._span)
+        if self._pointer is not None:
+            self._update_hover()
 
-    def wheelEvent(self, e):
-        if self._lyrics is None or not self._lyrics.lines:
-            super().wheelEvent(e)
+    def _seekable(self):
+        return bool(self._lyrics and self._media.get("can_seek") and (self._media.get("duration") or 0) > 0)
+
+    def _hit(self, point):
+        if self._seekable():
+            return next((i for i, rect in self._rows.items() if rect.contains(point)), None)
+
+    def _seek(self, i):
+        if (not self._seekable() or i is None or not 0 <= i < len(self._lyrics.lines)
+                or not self._lyrics.lines[i]):
             return
-        dy = e.angleDelta().y() / 120.0
-        if dy:
-            self._manual = _clamp(self._manual - dy * 0.8, -12.0, 12.0)
-            self._manual_until = time.monotonic() + 3.0
-            e.accept()
+        offset = self._compact().lyric_offset_ms/1000.
+        self.ctx.media.seek(clamp(self._lyrics.times[i]-offset, 0., self._media["duration"]))
+        self._resume()  # 等播放器回报真实位置，不在界面伪造跳转成功。
+
+    def mouseMoveEvent(self, e):
+        self._pointer = e.position()
+        self._update_hover()
+
+    def _update_hover(self):
+        hit = self._hit(self._pointer) if self._pointer is not None else None
+        if hit != self._hover:
+            self._hover = hit
+            if hit is None:
+                self.unsetCursor()
+            else:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.update()
+
+    def leaveEvent(self, e):
+        self._hover = self._pointer = None
+        self.unsetCursor()
+        self.update()
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._pressed = self._hit(e.position())
+            if self._pressed is not None:
+                self.update()
+                return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        i, self._pressed = self._pressed, None
+        if e.button() == Qt.MouseButton.LeftButton and i is not None:
+            if self._hit(e.position()) == i:
+                self._seek(i)
             self.update()
             return
-        super().wheelEvent(e)
+        super().mouseReleaseEvent(e)
 
-    def _scrim_color(self):
-        base = QtGui.QColor("#0a0e20")
-        try:
-            tint = QtGui.QColor(th.theme.tint())
-            if tint.lightness() > 145:
-                base = QtGui.QColor("#f4f6ff")
-        except Exception:  # noqa: BLE001
-            pass
-        base.setAlpha(80 if base.lightness() < 100 else 130)
-        return base
+    def resizeEvent(self, event):
+        self.resume.move(self.width()-self.resume.width()-12, 12)
+        self.retry.move((self.width() - self.retry.width()) // 2, self.preferred_height() // 2 + 54)
+
+    def _resume(self):
+        self._manual = None
+        self.resume.hide()
+        self.refresh()
+
+    def _read(self, delta):
+        if not self._lyrics or not self._lyrics.lines:
+            return
+        anchor = self._scroll if self._manual is None else self._manual
+        self._manual = clamp(anchor + delta, 0, len(self._lyrics.lines)-1)
+        self.resume.show()
+        self.refresh()
+
+    def keyPressEvent(self, event):
+        keys = QtCore.Qt.Key
+        if event.key() in (keys.Key_Up, keys.Key_Down):
+            self._read(1 if event.key() == keys.Key_Down else -1)
+        elif event.key() in (keys.Key_Return, keys.Key_Enter) and self._manual is not None and self._seekable():
+            self._seek(round(self._manual))
+        elif event.key() == keys.Key_Home:
+            self._resume()
+        else:
+            super().keyPressEvent(event)
+
+    def wheelEvent(self, e):
+        dy = e.pixelDelta().y() / 49 if e.pixelDelta().y() else e.angleDelta().y() / 120
+        if dy and self._lyrics and self._lyrics.lines:
+            self._read(-dy)
+            e.accept()
+        else:
+            super().wheelEvent(e)
+
+    def focus_point(self):
+        return QtCore.QPointF(self.width()/2, (self.preferred_height()+56)/2)
+
+    def _header(self, p, c, w, ink, title):
+        artist = self._media.get("artist") or self._media.get("app_name") or "多行歌词与翻译"
+        cover = getattr(c, "cover", None)
+        rect = Rect(18, 13, 38, 38)
+        if isinstance(cover, QtGui.QPixmap) and not cover.isNull():
+            p.drawPixmap(rect.toRect(), cover)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(flow.alpha(ink, .13))
+            p.drawRoundedRect(rect, 10, 10)
+            p.setPen(ink)
+            p.setFont(th.icon_font(18))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, G.MUSIC)
+        for label, size, weight, y, col in ((title or "光屿歌词", 14, W.DemiBold, 12, th.theme.text()),
+                                             (artist, 11, W.Normal, 32, th.theme.text2())):
+            p.setFont(ui_font(size, weight))
+            p.setPen(col)
+            p.drawText(Rect(68, y, w-186, 19), Qt.AlignmentFlag.AlignVCenter,
+                       ui_metrics(size, weight).elidedText(label, Qt.TextElideMode.ElideRight, int(w-186)))
+        if self._manual is None:
+            duration = float(self._media.get('duration') or 0)
+            if self._lyrics:
+                label = "逐词同步" if self._lyrics.words else "逐行同步"
+                if c.lyric_translation and not any(self._lyrics.trans):
+                    label = "补取译文中" if self._lyrics.retry_translation else "当前源暂无译文"
+            else:
+                label = {"error":"自动重试中", "loading":"正在同步"}.get(self._state, "")
+            p.setPen(ink)
+            p.setFont(ui_font(11, W.Medium))
+            right = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
+            p.drawText(Rect(w-114, 12, 96, 19), right, label)
+            if duration:
+                p.setPen(th.theme.text2())
+                p.setFont(ui_font(11, W.Normal, num=True))
+                p.drawText(Rect(w-116, 32, 98, 19), right, f"{_clock(self._playhead)}  /  {_clock(duration)}")
+        p.fillRect(Rect(18, 62, w-36, 1), th.theme.stroke())
+        duration = self._media.get('duration') or 0
+        if duration:
+            head = 18+(w-36)*clamp(self._playhead/duration, 0, 1)
+            p.fillRect(Rect(18, 62, head-18, 1), flow.alpha(ink, .82))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(ink)
+            p.drawEllipse(QtCore.QPointF(head, 62.5), 2.4, 2.4)
 
     def paintEvent(self, _e):
         p = QtGui.QPainter(self)
-        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
+        p.setRenderHints(QtGui.QPainter.RenderHint.Antialiasing | QtGui.QPainter.RenderHint.TextAntialiasing |
+                         QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         w, h = float(self.width()), float(self.preferred_height())
-        # 整个页面只铺一层很淡的渐变遮罩，不再额外套一层卡片
-        scrim = QtGui.QGradient if False else QtGui.QLinearGradient(0, 0, 0, h)
-        c1 = self._scrim_color()
-        c2 = QtGui.QColor(c1)
-        c2.setAlpha(max(0, c1.alpha() - 34))
-        scrim.setColorAt(0.0, c1)
-        scrim.setColorAt(1.0, c2)
-        p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QBrush(scrim))
-        p.drawRoundedRect(QtCore.QRectF(0, 0, w, h), 18, 18)
-
-        media = self._media or {}
-        title = media.get("title") or ""
-        artist = media.get("artist") or ""
         c = self._compact()
-        cover = getattr(c, "cover", None) if c is not None else None
-        accent = QtGui.QColor(th.theme.accent)
-        text = QtGui.QColor(th.theme.text())
-
-        # ---------------- 紧凑头部 ----------------
-        cover_rect = QtCore.QRectF(16, 12, 36, 36)
+        fx = getattr(c, "fx", None)
+        light = getattr(c, "light", None) if not fx or fx.on("art") else None
+        accent = light.ink() if isinstance(light, flow.CoverLight) else th.theme.accent_text()
+        tone = light.color() if isinstance(light, flow.CoverLight) else accent
+        frame = QtGui.QPainterPath()
+        frame.addRoundedRect(Rect(0, 0, w, h), 19, 19)
+        p.setClipPath(frame)
+        p.fillPath(frame, flow.alpha(th.theme.tint(), .38))
+        flow.pool(p, QtCore.QPointF(40, 6), w*.56, tone, .18 if th.theme.dark else .12)
+        flow.pool(p, QtCore.QPointF(w*.86, h), w*.54, th.theme.accent, .09)
+        title = self._media.get("title") or ""
+        self._header(p, c, w, accent, title)
+        lr = Rect(14, 68, w-28, h-80)
         p.save()
-        clip = QtGui.QPainterPath()
-        clip.addRoundedRect(cover_rect, 10, 10)
-        p.setClipPath(clip)
-        if cover is not None and not cover.isNull():
-            p.drawPixmap(cover_rect.toRect(), cover)
-        else:
-            p.fillRect(cover_rect, accent)
-            p.setPen(text)
-            p.setFont(ui_font(16))
-            p.drawText(cover_rect, QtCore.Qt.AlignmentFlag.AlignCenter, G.MUSIC)
-        p.restore()
-        title_font = ui_font(13.5, W.DemiBold)
-        t_fm = QtGui.QFontMetrics(title_font)
-        p.setPen(text)
-        p.setFont(title_font)
-        p.drawText(QtCore.QRectF(60, 7, w - 144, 21),
-                   QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                   t_fm.elidedText(title or "LumaIsle 歌词", QtCore.Qt.TextElideMode.ElideRight, int(w - 148)))
-        sub = artist or ("桌面歌词 · 多行视图" if not title else "")
-        p.setPen(th.theme.text2())
-        p.setFont(ui_font(10.5))
-        p.drawText(QtCore.QRectF(60, 28, w - 144, 18),
-                   QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, sub[:60])
-        # 右上角极轻的模式文字
-        if self._lyrics is not None:
-            badge = "YRC 逐词" if getattr(self._lyrics, "words", None) is not None else "逐行"
-        elif self._state == "loading":
-            badge = "同步中"
-        else:
-            badge = "暂无"
-        p.setPen(QtGui.QColor(accent.red(), accent.green(), accent.blue(), 175))
-        p.setFont(ui_font(9.5, W.Medium))
-        p.drawText(QtCore.QRectF(w - 92, 12, 76, 22),
-                   QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, badge)
-
-        # ---------------- 歌词区域 ----------------
-        lr = QtCore.QRectF(18, 56, w - 36, h - 68)
-        p.save()
-        p.setClipRect(lr)
+        p.setClipRect(lr, Qt.ClipOperation.IntersectClip)
         lyrics = self._lyrics
+        self._rows.clear()
         if lyrics is None or not lyrics.lines:
-            msg = "正在同步逐词歌词…" if self._state == "loading" else (
+            msg = "正在同步歌词…" if self._state == "loading" else (
                 "暂无歌词" if title else "播放音乐后，这里会显示多行歌词与翻译")
+            if title and c and c.media.get('kind','music')!='music':
+                msg = '此媒体不自动匹配歌词，可在播放台调整类型'
+            elif title and not cfg.get('media.online',True):
+                msg = '仅本地模式 · 在音乐页绑定歌词或开启在线匹配'
+            elif self._state == "error":
+                msg = "暂时无法获取歌词，播放不受影响"
             p.setPen(QtGui.QColor(accent.red(), accent.green(), accent.blue(), 150))
-            p.setFont(ui_font(24))
+            p.setFont(th.icon_font(24))
             p.drawText(QtCore.QRectF(lr.x(), lr.center().y() - 44, lr.width(), 36),
                        QtCore.Qt.AlignmentFlag.AlignCenter, G.MUSIC)
             p.setPen(th.theme.text2())
@@ -203,95 +339,73 @@ class LyricsPage(Page):
             return
 
         now = time.monotonic()
-        fade = _clamp((now - self._key_t) / 0.30, 0.0, 1.0)
-        fade = 1.0 - (1.0 - fade) ** 3
-        line_h = 42.0
-        cy0 = lr.center().y()
-        first = max(0, int(math.floor(self._scroll)) - 5)
-        last = min(len(lyrics.lines) - 1, int(math.ceil(self._scroll)) + 5)
-        accent_rgb = (accent.red(), accent.green(), accent.blue())
-        base_rgb = (242, 246, 255)
-        for i in range(first, last + 1):
-            cy = cy0 + (i - self._scroll) * line_h
-            if cy < lr.top() - 24 or cy > lr.bottom() + 28:
+        transfer = getattr(self.island, "_reveal_effect", None)
+        shared = getattr(transfer, "lyric_focus", None) is not None
+        fade = 1. if Motion.reduced or shared else ease_out((now-self._key_t)/.24)
+        reading = self._manual is not None
+        current = round(self._manual) if reading else self._idx
+        center = self.focus_point().y()
+        span = self._span
+        first = max(0, int(self._scroll)-3)
+        last = min(len(lyrics.lines), int(self._scroll)+5)
+        for i in range(first, last):
+            # 越远的行稍晚起步；每行从自己的纵向位置靠近同一个阅读焦点。
+            scroll = self._scroll
+            if not Motion.reduced and self._changed_at >= 0 and not reading:
+                lag = min(.036, abs(i-current)*.013)
+                scroll = self._from+(self._target-self._from)*ease_out((now-self._changed_at-lag)/span)
+            d = i-scroll
+            cy = center+d*47+12*clamp(d, -1, 1)
+            edge = smooth((cy-lr.top())/38)*smooth((lr.bottom()-cy)/38)
+            if edge < .01:
                 continue
-            dist = abs(i - self._scroll)
-            edge = _clamp((cy - lr.top()) / 30.0, 0.0, 1.0) * _clamp((lr.bottom() - cy) / 30.0, 0.0, 1.0)
-            alpha = _clamp((1.0 - dist * 0.24) * edge * fade, 0.0, 1.0)
+            focus = smooth(1-abs(d))
+            opacity = fade*edge*(.66+.34*focus)
             line = lyrics.lines[i]
-            tr = lyrics.trans[i] if i < len(lyrics.trans) else ""
-            current = (i == self._idx)
-            if current:
-                font = _fit_font(line, 18.5, W.DemiBold, lr.width() - 28)
-                fm = QtGui.QFontMetrics(font)
-                ty = cy - 7.0
-                if tr:
-                    ty -= 4.0
-                p.setFont(font)
-                if tr:
-                    tr_font = _fit_font(tr, 11.5, W.Normal, lr.width() - 28)
-                    tfm = QtGui.QFontMetrics(tr_font)
-                    tr_y = ty + fm.height() + 1
-                else:
-                    tr_font = tfm = None
-                    tr_y = 0
-                # 当前行左侧的小竖条 + 柔和主题色底光
-                p.fillRect(QtCore.QRectF(4, ty - 1, 2.5, fm.height() + 2),
-                           QtGui.QColor(*accent_rgb, 210))
-                cp = None
-                cp_fn = getattr(lyrics, "char_progress", None)
-                if cp_fn is not None:
-                    cp = cp_fn(i, self._pos)
-                if cp and len(cp) == len(line) and line:
-                    full = float(fm.horizontalAdvance(line))
-                    prefix = [0.0]
-                    for ch in line:
-                        prefix.append(prefix[-1] + fm.horizontalAdvance(ch))
-                    x0 = lr.center().x() - full / 2.0
-                    for ci, ch in enumerate(line):
-                        k = _clamp(cp[ci], 0.0, 1.0)
-                        col = QtGui.QColor(
-                            int(base_rgb[0] + (accent_rgb[0] - base_rgb[0]) * k),
-                            int(base_rgb[1] + (accent_rgb[1] - base_rgb[1]) * k),
-                            int(base_rgb[2] + (accent_rgb[2] - base_rgb[2]) * k))
-                        col.setAlphaF(_clamp(alpha, 0.0, 1.0))
-                        p.setPen(col)
-                        p.drawText(QtCore.QRectF(x0 + prefix[ci], ty, prefix[ci + 1] - prefix[ci] + 2, fm.height()),
-                                   QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, ch)
-                else:
-                    p.setPen(QtGui.QColor(*accent_rgb, int(255 * alpha)))
-                    p.drawText(QtCore.QRectF(lr.x(), ty, lr.width(), fm.height()),
-                               QtCore.Qt.AlignmentFlag.AlignCenter, line)
-                if tr_font is not None and tr:
-                    p.setPen(QtGui.QColor(*accent_rgb, int(190 * alpha)))
-                    p.setFont(tr_font)
-                    p.drawText(QtCore.QRectF(lr.x(), tr_y, lr.width(), tfm.height()),
-                               QtCore.Qt.AlignmentFlag.AlignCenter, tr)
-                continue
-            font = ui_font(13.2 if dist < 1.5 else 11.8, W.Normal)
-            fm = QtGui.QFontMetrics(font)
-            y = cy - fm.height() / 2.0
-            col = QtGui.QColor(230 if dist < 1.5 else 190, 236 if dist < 1.5 else 200, 250 if dist < 1.5 else 224,
-                               int(255 * alpha * (0.86 if dist < 1.5 else 1.0)))
-            p.setPen(col)
-            p.setFont(font)
-            p.drawText(QtCore.QRectF(lr.x() + 8, y, lr.width() - 16, fm.height()),
-                       QtCore.Qt.AlignmentFlag.AlignCenter,
-                       fm.elidedText(line, QtCore.Qt.TextElideMode.ElideRight, int(lr.width() - 28)))
+            tr = lyrics.trans[i] if c.lyric_translation else ""
+            hit = Rect(lr.x()+2, cy-22, lr.width()-4, 44)
+            if line and edge > .35:
+                self._rows[i] = hit.intersected(lr)
+            if i == self._hover and self._seekable():
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(flow.alpha(accent, .13 if i == self._pressed else .065))
+                p.drawRoundedRect(hit, 12, 12)
+            px = 21 if w >= 460 else 18
+            if i == self._hover and self._seekable() and w >= 440 and flow.width(line, px) < w-158:
+                p.setPen(accent)
+                p.setFont(ui_font(11, W.Medium, num=True))
+                p.drawText(hit.adjusted(10, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter,
+                           "▷  "+_clock(lyrics.times[i]))
+            # 用连续缩放让当前行与上下文交换层级，不在滚动中跳字号。
+            scale = (14/px)+(1-14/px)*focus
+            p.save()
+            p.translate(w/2, cy)
+            p.scale(scale, scale)
+            bw = (lr.width()-24)/scale
+            swap = tr and cfg.get('hub.swap')
+            sub_px = min(17, cfg.get('hub.translation_px') or 14)
+            main = Rect(-bw/2, -16+(11 if swap else -11 if tr else 0), bw, 32)
+            if not line:
+                if i == current:
+                    j = next((n for n in range(i+1, len(lyrics.lines)) if lyrics.lines[n]), None)
+                    left = lyrics.times[j]-self._pos if j is not None and not reading else None
+                    span = lyrics.times[j]-lyrics.times[i] if j is not None else 0.
+                    interlude(p, main, accent, left, span, '间奏' if j is not None else '尾奏', opacity,
+                              not Motion.reduced and not reading and bool(self._media.get('playing'))
+                              and (not fx or fx.on('music')))
+            elif i == current:
+                flow.draw_line(p, main, lyrics, i, self._pos, px, accent, karaoke=c.lyric_karaoke,
+                               opacity=opacity, reading=reading, animate=not fx or fx.on("music"))
+            else:
+                p.setFont(ui_font(px, W.DemiBold))
+                p.setPen(th.theme.text(opacity))
+                label = ui_metrics(px, W.DemiBold).elidedText(line, Qt.TextElideMode.ElideRight, int(bw))
+                p.drawText(main, Qt.AlignmentFlag.AlignCenter, label)
             if tr:
-                tf = ui_font(9.8, W.Normal)
-                tfm = QtGui.QFontMetrics(tf)
-                p.setPen(QtGui.QColor(220, 226, 244, int(160 * alpha)))
-                p.setFont(tf)
-                p.drawText(QtCore.QRectF(lr.x() + 8, y + fm.height() - 2, lr.width() - 16, tfm.height()),
-                           QtCore.Qt.AlignmentFlag.AlignCenter,
-                           tfm.elidedText(tr, QtCore.Qt.TextElideMode.ElideRight, int(lr.width() - 30)))
+                p.setFont(ui_font(sub_px))
+                p.setPen(th.theme.text(opacity*(.82-.04*focus)))
+                p.drawText(Rect(-bw/2, -28 if swap else 5, bw, 23), Qt.AlignmentFlag.AlignCenter,
+                           ui_metrics(sub_px).elidedText(tr, Qt.TextElideMode.ElideRight, int(bw)))
+            p.restore()
         p.restore()
-        if time.monotonic() < self._manual_until or abs(self._manual) > 0.05:
-            hint = "滚轮回看中 · 约 3 秒后自动跟随当前歌词"
-            p.setPen(th.theme.text3())
-            p.setFont(ui_font(9.5))
-            p.drawText(QtCore.QRectF(16, h - 22, w - 32, 16),
-                       QtCore.AlignmentFlag.AlignRight | QtCore.AlignmentFlag.AlignVCenter
-                       if False else QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, hint)
         p.end()

@@ -94,6 +94,8 @@ class NeteaseLog:
         self.anchored = False
         self.pid = 0
         self.repeat_one = False
+        self._seek_at = -1e12
+        self._loaded = False
 
     # ---------------- 读取 ----------------
     def poll(self):
@@ -160,6 +162,12 @@ class NeteaseLog:
         if '"checkPlayPrivilege"' in line or '"playOneTrackInPlayingList"' in line:
             t = _track(_json(line))
             if t:
+                play = '"playOneTrackInPlayingList"' in line
+                if not play and self.track and self.track["id"] == t["id"]:
+                    self.track.update({k: v for k, v in t.items() if v})
+                    return
+                self._loaded = False
+                self._seek_at = -1e12
                 if self.track is None or t["id"] != self.track["id"]:
                     self.track, self.pid = t, pid
                     self.playing = '"playOneTrackInPlayingList"' in line
@@ -171,11 +179,10 @@ class NeteaseLog:
                     self.pid = pid
                     self.playing = True
                     self.pos, self.anchor, self.anchored = 0.0, at, False
-            elif t and self.track and not self.track.get("title"):
-                self.track.update({k: v for k, v in t.items() if v})
             return
         sk = _SEEK.search(line)
         if sk:
+            self._seek_at = at
             self.pos, self.anchor, self.anchored = max(0.0, float(sk.group(1))), at, True
             return
         stt = _STATE.search(line)
@@ -188,11 +195,15 @@ class NeteaseLog:
             d = _json(line) or {}
             sid = str(d.get("songId") or "")
             if self.track and sid == self.track["id"]:
-                # 首次出声、缓冲完成、单曲循环重新加载都会写这条日志。
-                # 不能只在 not anchored 时归零，否则单曲循环时进度会停在末尾。
-                self.playing = True
-                self.pos, self.anchor, self.anchored = 0.0, at, False
+                # 拖动和重新缓冲也会报告加载完成，不要清除刚收到的定位锚点。
+                end = self.track.get("duration", 0)
+                restart = end and self._now_pos(at) >= end-1.2
+                if at-self._seek_at > 4 and (not self._loaded or restart):
+                    self.playing = True
+                    self.pos, self.anchor, self.anchored = 0.0, at, False
+                self._loaded = True
             elif sid and (self.track is None or sid != self.track["id"]):
+                self._loaded, self._seek_at = True, -1e12
                 self.track = {"id": sid, "title": "", "artist": "", "album": "", "duration": 0.0, "cover": ""}
                 self.playing, self.pos, self.anchor, self.anchored, self.pid = True, 0.0, at, False, pid
 

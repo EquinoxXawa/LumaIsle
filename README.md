@@ -27,7 +27,7 @@
   <sub>歌词继续滚动，Agent 的检查结果在下方展开。</sub>
 </p>
 
-> **开发版实拍**　画面使用演示数据。新版开场、五步引导和模块中心等功能可能尚未包含在 `main` 或最新安装包中。下载前请查看对应版本的发布说明。
+> **光屿 2.0.0**　从 1.6.0 升级？展开下方「安装」了解配置保留、权限和校验方式。画面来自 Windows 运行实录，使用演示数据。
 
 ## 在屏幕边缘
 
@@ -58,7 +58,7 @@
 
 - 通过 Windows 媒体会话控制已有播放器。可切换流光、黑胶、纯净三种外观，也可以把播放台拖到桌面上。
 - 普通 LRC 按行切换；YRC 或增强 LRC 有逐词时间戳时，按时间轴高亮。支持绑定本地原文、译文和罗马音文件。
-- **开发版**优先从你选择的本地目录查找歌词。新配置默认关闭在线匹配；在「模块中心 → 隐私」开启后，曲目信息才会用于在线查找。
+- **2.0** 优先从你选择的本地目录查找歌词。新配置默认关闭在线匹配；在「模块中心 → 隐私」开启后，曲目信息才会用于在线查找。
 - 只有一首歌不同步，就校准这一首；同一个播放器总是慢半拍，再调整播放器偏移。译文和跳转能力取决于歌词源与播放器。
 
 ### 02　写代码时，等一条结果
@@ -95,7 +95,7 @@
     <img src="docs/showcase/motion/first-light.gif" width="560" alt="一束微光在屏幕边缘展开，小脸睁眼，随岛身进入灯塔旁的欢迎页。">
   </picture>
   <br>
-  <sub>首次启动 · 开发版实录。日常启动时，小脸会停在时钟旁。</sub>
+  <sub>首次启动 · 五步引导实录。日常启动时，小脸会停在时钟旁。</sub>
 </p>
 
 先点一下「移近」或「移开」，看看光屿怎么展开、收起。再选一个主页，试试海面从月港变成晨雾的样子。**鼠标移开，引导也会等你读完。**
@@ -230,7 +230,9 @@
 1. 点「下载 Windows 版」，在 **Assets** 中下载 `LumaIsle-<版本>-windows-x64.exe`。不要把源码压缩包当作安装包。
 2. 运行安装向导。默认目录为 `%LOCALAPPDATA%\Programs\LumaIsle`。从开始菜单打开 **LumaIsle**。
 3. 把鼠标移到屏幕边缘的光屿上。找不到某个功能时，先看导航栏的 **…** 或托盘菜单。
-4. 如果你的版本提供「模块中心」，可在「设置 → 外观 → 模块中心」按需启用剪贴板、Agent、系统通知与下载检测。
+4. 2.0 首次安装默认关闭八项可选后台服务。可在「设置 → 外观 → 模块中心」按需启用剪贴板、Agent、系统通知与下载检测。
+
+从 1.6.0 升级时，请先退出光屿并备份本机数据，选择原安装目录。已有配置会保留。**校验下载**：在安装包目录运行 `Get-FileHash .\LumaIsle-2.0.0-windows-x64.exe -Algorithm SHA256`，与对应版本发布说明中的 SHA-256 比对。校验文件通过发布说明单独链接，Assets 中仅提供一个 EXE。
 
 <details>
 <summary><strong>从源码运行</strong>　Python 3.10+ · Windows x64</summary>
@@ -330,7 +332,7 @@ cd LumaIsle
   <a href="docs/showcase/motion/lumaisle.mp4"><img src="docs/showcase/nav/demo-en.svg" width="284" alt="Watch the 20-second silent demo"></a>
 </p>
 
-The screenshots show a development build running on Windows with sample data. The new first-run guide lets you preview layouts, themes and optional services before saving. These changes may not be in `main` or the latest installer yet. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. Licensed under Apache 2.0.
+The screenshots show LumaIsle running on Windows with sample data. The new first-run guide lets you preview layouts, themes and optional services before saving. On new installations, optional background services are off by default. The interface is primarily in Chinese. For a source checkout, install Python 3.10+ and run `setup.bat`, then launch `lumaisle.vbs`. Licensed under Apache 2.0.
 
 <p align="center">
   <a href="https://github.com/EquinoxXawa/LumaIsle/issues"><img src="docs/showcase/nav/report.svg" alt="Report an issue"></a>
