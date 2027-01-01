@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "2.0.0"
 GITHUB_OWNER = "EquinoxXawa"
 GITHUB_REPO = "LumaIsle"
 RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"

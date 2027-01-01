@@ -48,7 +48,7 @@ from landing_art import (
 from landing_art import Path as Shape
 from PySide6 import QtCore, QtGui, QtWidgets
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "2.0.0"
 UNINSTALL_KEY = (
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{AC875173-B628-420D-9BD5-CE4CA81AF3F9}_is1"
 )
